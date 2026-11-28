@@ -25,6 +25,7 @@ def test_fresh_database_migrates_to_data_rotation_schema(tmp_path, monkeypatch):
     inspector = inspect(engine)
     tables = set(inspector.get_table_names())
     assert {"mifare_credentials", "mifare_uuid_values"} <= tables
+    assert "http_hooks" in tables
     assert "uid_reservations" not in tables
     assert "uid_rotation_attempts" not in tables
     assert "mifare_rotation_enabled" in {
@@ -52,7 +53,7 @@ def test_fresh_database_migrates_to_data_rotation_schema(tmp_path, monkeypatch):
             connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
-            == "0003_identifier_last_used"
+            == "0004_http_hooks"
         )
 
 
@@ -107,3 +108,33 @@ def test_unversioned_legacy_database_is_stamped_and_preserved(tmp_path, monkeypa
             ).scalar_one()
             == 0
         )
+
+
+def test_http_hooks_upgrade_preserves_versioned_database(tmp_path, monkeypatch):
+    project_dir = migration_bootstrap.Path(__file__).resolve().parent.parent
+    url = f"sqlite:///{tmp_path / 'versioned.db'}"
+    command.upgrade(config(project_dir, url), "0003_identifier_last_used")
+    engine = create_engine(url)
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO doors (id, name, gpio_pin, gpio_active_low, open_hold_time) "
+                "VALUES (1, 'Front', 17, 0, 0.5)"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO door_events (door_id, event_type, timestamp) "
+                "VALUES (1, 'BUTTON', '2026-01-01 12:00:00')"
+            )
+        )
+
+    monkeypatch.setattr(migration_bootstrap, "engine", engine)
+    monkeypatch.setattr(migration_bootstrap.settings, "DATABASE_URL", url)
+    migration_bootstrap.run_migrations()
+
+    with engine.connect() as connection:
+        assert connection.scalar(text("SELECT COUNT(*) FROM http_hooks")) == 0
+        assert connection.scalar(text("SELECT name FROM doors WHERE id = 1")) == "Front"
+        assert connection.scalar(text("SELECT event_type FROM door_events")) == "BUTTON"
+    engine.dispose()

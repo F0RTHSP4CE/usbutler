@@ -1,0 +1,197 @@
+{% extends "base.html" %}
+{% block title %}HTTP Hooks - USButler{% endblock %}
+
+{% block content %}
+<h2>HTTP Hooks</h2>
+<div class="section" style="overflow-x: auto">
+    <table>
+        <thead>
+            <tr><th>Name</th><th>Trigger</th><th>Method</th><th>Status</th><th>Actions</th></tr>
+        </thead>
+        <tbody id="hook-list"></tbody>
+    </table>
+</div>
+
+<div class="section">
+    <h3 id="hook-form-title">Add hook</h3>
+    <form id="hook-form">
+        <fieldset style="border: 0; margin: 0; padding: 0">
+            <div class="form-row">
+                <label>Name <input name="name" required maxlength="100"></label>
+                <label style="margin-left: 1rem"><input type="checkbox" name="enabled" checked> Enabled</label>
+            </div>
+            <div class="form-row">
+                <label>Trigger
+                    <select name="trigger">
+                        <option value="both">Both</option>
+                        <option value="user">User (card or API)</option>
+                        <option value="button">Button</option>
+                    </select>
+                </label>
+            </div>
+            {% raw %}
+            <div class="form-row">
+                <label>Method
+                    <select name="method">
+                        <option>POST</option><option>GET</option><option>HEAD</option><option>PUT</option>
+                        <option>PATCH</option><option>DELETE</option><option>OPTIONS</option>
+                    </select>
+                </label>
+                <label>URL template
+                    <input name="url_template" required style="width: min(100%, 30rem)"
+                        placeholder="https://example.org/events/{{ door_id }}">
+                </label>
+            </div>
+            <div class="form-row">
+                <label>Headers (JSON object, optional)<br>
+                    <textarea name="headers" rows="3" style="width: min(100%, 34rem)"
+                        placeholder='{"Content-Type": "application/json"}'></textarea>
+                </label>
+            </div>
+            <div class="form-row">
+                <label>Body template (optional)<br>
+                    <textarea name="body_template" rows="5" style="width: min(100%, 34rem)"
+                        placeholder='{"door": {{ door_name | tojson }}}'></textarea>
+                </label>
+            </div>
+            <details class="form-row">
+                <summary>Jinja template variables</summary>
+                <p><code>door_id</code>, <code>door_name</code>, <code>gpio_pin</code>,
+                    <code>event_type</code> (card, api, or button), <code>username</code>,
+                    <code>user_id</code>, <code>on_behalf_of</code>, and <code>timestamp</code>.</p>
+                <p>Keep the URL host fixed. Use <code>{{ door_name | urlencode }}</code> in URLs
+                    and <code>{{ username | tojson }}</code> for JSON values.
+                    Use <code>{% if username is none %}</code> to check for missing identity.</p>
+            </details>
+            {% endraw %}
+            <p id="hook-form-error" role="alert" hidden></p>
+            <button type="submit" id="hook-submit">Add hook</button>
+            <button type="button" id="hook-cancel" hidden>Cancel</button>
+        </fieldset>
+    </form>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    const hookForm = document.getElementById('hook-form');
+    const hookList = document.getElementById('hook-list');
+    const hookCancel = document.getElementById('hook-cancel');
+    const hookField = name => hookForm.elements.namedItem(name);
+    const triggerLabels = { both: 'Both', user: 'User', button: 'Button' };
+    let editedHookId = null;
+
+    function setHookFormError(message) {
+        const error = document.getElementById('hook-form-error');
+        error.textContent = message;
+        error.hidden = !message;
+    }
+
+    function editHook(hook = null) {
+        hookForm.reset();
+        editedHookId = hook?.id ?? null;
+        document.getElementById('hook-form-title').textContent = hook ? 'Edit hook' : 'Add hook';
+        document.getElementById('hook-submit').textContent = hook ? 'Save hook' : 'Add hook';
+        hookCancel.hidden = !hook;
+        setHookFormError('');
+        if (hook) {
+            for (const name of ['name', 'trigger', 'method', 'url_template', 'body_template']) {
+                hookField(name).value = hook[name] ?? '';
+            }
+            hookField('enabled').checked = hook.enabled;
+            hookField('headers').value = Object.keys(hook.headers).length
+                ? JSON.stringify(hook.headers, null, 2)
+                : '';
+            hookField('name').focus();
+        }
+    }
+
+    function hookAction(cell, label, action) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = label;
+        button.addEventListener('click', action);
+        cell.append(button, ' ');
+    }
+
+    async function loadHooks() {
+        try {
+            const hooks = await api('GET', '/hooks');
+            hookList.replaceChildren();
+            if (!hooks.length) {
+                const cell = hookList.insertRow().insertCell();
+                cell.colSpan = 5;
+                cell.textContent = 'No HTTP hooks configured.';
+            }
+            for (const hook of hooks) {
+                const row = hookList.insertRow();
+                for (const text of [hook.name, triggerLabels[hook.trigger], hook.method, hook.enabled ? 'Enabled' : 'Disabled']) {
+                    row.insertCell().textContent = text;
+                }
+                const actions = row.insertCell();
+                hookAction(actions, 'Edit', () => editHook(hook));
+                hookAction(actions, 'Delete', async event => {
+                    if (!confirm(`Delete hook "${hook.name}"?`)) return;
+                    const button = event.currentTarget;
+                    button.disabled = true;
+                    try {
+                        await api('DELETE', `/hooks/${hook.id}`);
+                        if (editedHookId === hook.id) editHook();
+                        await loadHooks();
+                        showAlert('Hook deleted');
+                    } catch (err) {
+                        showAlert(err.message, 'danger');
+                    } finally {
+                        button.disabled = false;
+                    }
+                });
+            }
+        } catch (err) {
+            showAlert(err.message, 'danger');
+        }
+    }
+
+    hookForm.addEventListener('submit', async event => {
+        event.preventDefault();
+        setHookFormError('');
+        let headers;
+        try {
+            headers = JSON.parse(hookField('headers').value.trim() || '{}');
+            if (!headers || Array.isArray(headers) || typeof headers !== 'object'
+                || Object.values(headers).some(value => typeof value !== 'string')) {
+                throw new Error();
+            }
+        } catch {
+            setHookFormError('Enter headers as a JSON object with string values.');
+            hookField('headers').focus();
+            return;
+        }
+
+        const data = {
+            name: hookField('name').value,
+            enabled: hookField('enabled').checked,
+            trigger: hookField('trigger').value,
+            method: hookField('method').value,
+            url_template: hookField('url_template').value,
+            headers,
+            body_template: hookField('body_template').value || null,
+        };
+        const fieldset = hookForm.querySelector('fieldset');
+        fieldset.disabled = true;
+        try {
+            const endpoint = editedHookId === null ? '/hooks' : `/hooks/${editedHookId}`;
+            await api(editedHookId === null ? 'POST' : 'PUT', endpoint, data);
+            editHook();
+            await loadHooks();
+            showAlert('Hook saved');
+        } catch (err) {
+            setHookFormError(err.message);
+        } finally {
+            fieldset.disabled = false;
+        }
+    });
+
+    hookCancel.addEventListener('click', () => editHook());
+    loadHooks();
+</script>
+{% endblock %}

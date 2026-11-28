@@ -10,6 +10,7 @@ from app.models.identifier import (
     MifareUuidValue,
 )
 from app.models.door_event import DoorEvent, DoorEventType
+from app.models.http_hook import HttpHook, HookTrigger
 
 __all__ = [
     "User",
@@ -17,6 +18,8 @@ __all__ = [
     "Door",
     "DoorEvent",
     "DoorEventType",
+    "HttpHook",
+    "HookTrigger",
     "Identifier",
     "IdentifierType",
     "MifareCredential",

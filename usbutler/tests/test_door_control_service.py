@@ -1,6 +1,7 @@
 """Door actuation tests, including database-session handoff."""
 
 from concurrent.futures import Future
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy.orm.exc import DetachedInstanceError
@@ -41,7 +42,10 @@ def test_async_open_survives_caller_session_rollback(db, monkeypatch):
     executor = CapturingExecutor()
     monkeypatch.setattr("app.services.door_control_service._executor", executor)
     notifications = NotificationRecorder()
-    service = DoorControlService(notifications, lambda: None)
+    hooks = []
+    service = DoorControlService(
+        notifications, lambda: None, SimpleNamespace(queue=hooks.append)
+    )
     service._gpio_available = False
     persisted = []
     monkeypatch.setattr(service, "_simulate_gpio", lambda snapshot: True)
@@ -74,3 +78,7 @@ def test_async_open_survives_caller_session_rollback(db, monkeypatch):
     assert function(*args) is True
     assert persisted == [(door_id, DoorEventType.CARD, "alice", 7, None)]
     assert notifications.calls == [("Front", "alice", True, None)]
+    assert len(hooks) == 1
+    assert (hooks[0].door_id, hooks[0].event_type, hooks[0].username) == (
+        door_id, DoorEventType.CARD, "alice"
+    )

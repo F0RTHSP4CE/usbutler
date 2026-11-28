@@ -2,11 +2,11 @@
 
 import secrets
 from typing import Optional
-from fastapi import APIRouter, Cookie, Form, Request
+from fastapi import APIRouter, Cookie, Form, HTTPException, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from app.config import settings
-from app.dependencies import ServicesDepUI
+from app.dependencies import ServicesDepUI, UiSessionAuth
 
 router = APIRouter(tags=["ui"])
 templates = Jinja2Templates(directory="app/templates")
@@ -120,3 +120,18 @@ async def doors_page(
     )
     response.headers["Cache-Control"] = "no-store"
     return response
+
+
+@router.get("/hooks", response_class=HTMLResponse)
+async def hooks_page(request: Request, _auth: UiSessionAuth):
+    if not settings.ADMIN_PASSWORD:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Set ADMIN_PASSWORD to manage HTTP hooks",
+        )
+    return templates.TemplateResponse(
+        request,
+        "hooks.html",
+        {"auth_enabled": True},
+        headers={"Cache-Control": "no-store"},
+    )

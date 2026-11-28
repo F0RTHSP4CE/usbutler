@@ -9,6 +9,7 @@ from app.dependencies import create_services_for_thread, get_registry
 from app.emv.nfc_reader import NFCReader
 from app.routers import (
     doors_router,
+    hooks_router,
     identifiers_router,
     pos_router,
     users_router,
@@ -82,6 +83,7 @@ app = FastAPI(
 )
 app.include_router(users_router, prefix="/api")
 app.include_router(doors_router, prefix="/api")
+app.include_router(hooks_router, prefix="/api")
 app.include_router(identifiers_router, prefix="/api")
 app.include_router(pos_router, prefix="/api")
 app.include_router(ui_router)

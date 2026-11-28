@@ -23,6 +23,36 @@ optional:
 4. api docs: http://ip:8000/docs
 5. web ui: http://ip:8000/login
 
+## HTTP hooks
+
+Sign in with `ADMIN_PASSWORD` and open **HTTP Hooks**. Add a hook with an HTTP
+method, URL, and optional headers and body. **User** covers successful card
+and API opens, including the admin web UI. **Button** covers debounced physical
+button presses. **Both** covers either event. Saved changes apply without a
+restart.
+
+Use Jinja expressions and `if` blocks in the URL path or query, header values, and
+body. The URL needs a fixed HTTP(S) host. Available variables are `door_id`,
+`door_name`, `gpio_pin`, `event_type` (`card`, `api`, or `button`), `username`,
+`user_id`, `on_behalf_of`, and `timestamp` (UTC ISO 8601). Identity fields may
+be `none`. Use `urlencode` for URL values and `tojson` for JSON values.
+
+For example, use `POST` with URL
+`https://example.org/events?door={{ door_name | urlencode }}`, headers
+`{"Content-Type": "application/json"}`, and this body:
+
+```jinja
+{
+  "event": {{ event_type | tojson }},
+  "door": {{ door_name | tojson }},
+  "message": {% if event_type == "button" %}"Button pressed"{% elif username %}{{ ("Opened by " ~ username) | tojson }}{% else %}"Door opened"{% endif %}
+}
+```
+
+Hook delivery runs alongside Telegram in the background. Each matching hook gets
+one attempt with five-second connect and read timeouts. Hook credentials in
+URLs, headers, or bodies are stored in the database and can be read by admins.
+
 ## supported cards
 - mifare
 - emv (bank, apple pay)

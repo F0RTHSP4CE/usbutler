@@ -14,9 +14,11 @@ from app.config import settings
 from app.models.door import Door
 from app.models.door_event import DoorEventType
 from app.services.notification_service import NotificationService
+from app.utils.hook_templates import HookEvent
 
 if TYPE_CHECKING:
     from app.dependencies import Services
+    from app.services.http_hook_service import HttpHookDispatcher
 
 logger = logging.getLogger(__name__)
 _executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="door_")
@@ -64,9 +66,11 @@ class DoorControlService:
         self,
         notification_service: NotificationService,
         session_factory: SessionFactory,
+        hook_dispatcher: Optional["HttpHookDispatcher"] = None,
     ):
         self.notification_service = notification_service
         self.session_factory = session_factory
+        self._hook_dispatcher = hook_dispatcher
         self._gpio_available = self._check_gpio()
 
         self._monitor_thread: Optional[threading.Thread] = None
@@ -253,28 +257,8 @@ class DoorControlService:
                             break
 
                         if req.wait_edge_events(timeout=timedelta(milliseconds=500)):
-                            events = req.read_edge_events()
-                            for event in events:
-                                pin = event.line_offset
-                                door = pins.get(pin)
-                                if not door or self._pin_in_output.get(pin):
-                                    continue
-
-                                now = time.time()
-                                if (
-                                    now - self._last_button_press.get(pin, 0)
-                                    > settings.BUTTON_DEBOUNCE_TIME
-                                ):
-                                    self._last_button_press[pin] = now
-                                    logger.info(
-                                        f"Button press on GPIO {pin} for '{door.name}'"
-                                    )
-                                    self._persist_event_async(
-                                        door.id, DoorEventType.BUTTON
-                                    )
-                                    self.notification_service.notify_button_pressed_async(
-                                        door.name, pin
-                                    )
+                            for event in req.read_edge_events():
+                                self._handle_button_edge(event.line_offset)
 
                 for pin in pins:
                     if ev := self._pin_released.get(pin):
@@ -286,6 +270,37 @@ class DoorControlService:
                     if ev := self._pin_released.get(pin):
                         ev.set()
                 self._stop_event.wait(timeout=1.0)
+
+    def _handle_button_edge(self, pin: int) -> None:
+        door = self._doors.get(pin)
+        if door is None or self._pin_in_output.get(pin):
+            return
+
+        now = time.time()
+        if now - self._last_button_press.get(pin, 0) <= settings.BUTTON_DEBOUNCE_TIME:
+            return
+
+        self._last_button_press[pin] = now
+        logger.info("Button press on GPIO %s for '%s'", pin, door.name)
+        self._persist_event_async(door.id, DoorEventType.BUTTON)
+        self.notification_service.notify_button_pressed_async(door.name, pin)
+        self._queue_hooks(door, DoorEventType.BUTTON)
+
+    def _queue_hooks(
+        self,
+        door: Door | DoorSnapshot,
+        event_type: DoorEventType,
+        username: str | None = None,
+        user_id: int | None = None,
+        on_behalf_of: str | None = None,
+    ) -> None:
+        if self._hook_dispatcher:
+            self._hook_dispatcher.queue(
+                HookEvent(
+                    door.id, door.name, door.gpio_pin, event_type,
+                    username, user_id, on_behalf_of,
+                )
+            )
 
     def _open_door_sync(
         self,
@@ -334,6 +349,8 @@ class DoorControlService:
         self.notification_service.notify_door_opened_async(
             door.name, username, success, on_behalf_of
         )
+        if success:
+            self._queue_hooks(door, event_type, username, user_id, on_behalf_of)
         return success
 
     def _control_gpio(self, door: DoorSnapshot) -> bool:

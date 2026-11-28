@@ -186,6 +186,7 @@ class Services:
     users: "UserService"
     doors: "DoorService"
     door_events: "DoorEventService"
+    http_hooks: "HttpHookService"
     identifiers: "IdentifierService"
     door_control: "DoorControlService"
     card_reader_polling: Optional["CardReaderPollingService"] = None
@@ -218,9 +219,12 @@ class ServiceRegistry:
     def door_control_service(self) -> "DoorControlService":
         if self._door_control is None:
             from app.services.door_control_service import DoorControlService
+            from app.services.http_hook_service import HttpHookDispatcher
 
             self._door_control = DoorControlService(
-                self.notification_service, create_services_for_thread
+                self.notification_service,
+                create_services_for_thread,
+                HttpHookDispatcher(SessionLocal),
             )
         return self._door_control
 
@@ -232,6 +236,7 @@ def get_registry() -> ServiceRegistry:
 def _create_services(db: Session) -> Services:
     from app.services.door_event_service import DoorEventService
     from app.services.door_service import DoorService
+    from app.services.http_hook_service import HttpHookService
     from app.services.identifier_service import IdentifierService
     from app.services.user_service import UserService
 
@@ -241,6 +246,7 @@ def _create_services(db: Session) -> Services:
         users=UserService(db),
         doors=DoorService(db),
         door_events=DoorEventService(db),
+        http_hooks=HttpHookService(db),
         identifiers=IdentifierService(db),
         door_control=registry.door_control_service,
         card_reader_polling=registry.card_reader_polling,
@@ -291,6 +297,7 @@ if TYPE_CHECKING:
     from app.services.door_control_service import DoorControlService
     from app.services.door_event_service import DoorEventService
     from app.services.door_service import DoorService
+    from app.services.http_hook_service import HttpHookService
     from app.services.identifier_service import IdentifierService
     from app.services.notification_service import NotificationService
     from app.services.user_service import UserService
