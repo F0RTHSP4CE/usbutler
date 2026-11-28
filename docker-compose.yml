@@ -31,7 +31,6 @@ services:
     security_opt:
       - no-new-privileges:true
     cpus: 1.0
-    mem_limit: 192m
     pids_limit: 64
     volumes:
       - jingle-decoder-socket:/run/jingle-decoder

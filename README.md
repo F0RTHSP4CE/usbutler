@@ -62,6 +62,9 @@ across all enabled doors. `JINGLE_TIMEZONE` controls when the limit resets and
 defaults to `UTC`. API opens with `on_behalf_of` use that exact username's clips
 and daily allowance. Physical buttons are silent.
 
+In the web UI, open **Users** and select **Jingles** next to a user to listen to,
+upload, replace, or delete their clips.
+
 Use `X-API-Key` to manage clips for any user under `/api/users/{user_id}/jingles`.
 `GET` lists the slots and `POST` uploads a new clip, replacing the oldest when
 all three slots are full. Append `/{slot}` for `GET` (WAV playback), `PUT`

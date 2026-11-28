@@ -1,0 +1,181 @@
+{% extends "base.html" %}
+{% block title %}Jingles for {{ user.username }} - USButler{% endblock %}
+
+{% block content %}
+<h2>Jingles for {{ user.username }}</h2>
+<form id="jingle-form" data-user-id="{{ user.id }}" data-upload-limit="{{ max_upload_bytes }}">
+    <fieldset id="jingle-controls" disabled style="border: 0; margin: 0; padding: 0">
+        <section class="section">
+            <p id="jingle-empty" hidden>No jingles uploaded.</p>
+            <table id="jingle-table" hidden>
+                <thead><tr><th scope="col">Jingle</th><th scope="col">Duration</th><th scope="col">Actions</th></tr></thead>
+                <tbody id="jingle-list"></tbody>
+            </table>
+            <div id="jingle-preview" class="form-row" hidden>
+                <p id="jingle-preview-title"></p>
+                <audio id="jingle-audio" controls aria-labelledby="jingle-preview-title"
+                       style="max-width: 100%"></audio>
+            </div>
+            <p id="jingle-status" role="status"></p>
+            <p id="jingle-error" role="alert" hidden></p>
+        </section>
+        <section class="section">
+            <h3>Upload audio</h3>
+            <div class="form-row">
+                <label for="jingle-file">Audio file</label>
+                <input id="jingle-file" type="file" required aria-describedby="jingle-upload-help"
+                       accept=".wav,.mp3,.ogg,.oga,.opus,audio/wav,audio/mpeg,audio/ogg,audio/opus">
+                <p id="jingle-upload-help">WAV, MP3, or Ogg up to {{ max_upload_bytes // 1000000 }} MB.
+                    Clips are trimmed to {{ max_seconds }} seconds and fade out at the end.</p>
+            </div>
+            <div class="form-row">
+                <label for="jingle-slot">Save as</label>
+                <select id="jingle-slot"></select>
+            </div>
+            <p id="jingle-overwrite" hidden>All three slots are full. Adding a jingle replaces the oldest one.</p>
+            <button id="jingle-submit" type="submit">Upload jingle</button>
+        </section>
+    </fieldset>
+</form>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    const jingleForm = document.getElementById('jingle-form');
+    const jingleEndpoint = `/users/${jingleForm.dataset.userId}/jingles`;
+    const uploadLimit = Number(jingleForm.dataset.uploadLimit);
+    const controls = document.getElementById('jingle-controls');
+    const clipList = document.getElementById('jingle-list');
+    const fileInput = document.getElementById('jingle-file');
+    const slotSelect = document.getElementById('jingle-slot');
+    const jingleStatus = document.getElementById('jingle-status');
+    const jingleError = document.getElementById('jingle-error');
+    const preview = document.getElementById('jingle-preview');
+    const audio = document.getElementById('jingle-audio');
+    let clips = [];
+    let previewUrl = null;
+
+    function showJingleError(message) {
+        jingleError.textContent = message;
+        jingleError.hidden = !message;
+    }
+
+    async function runJingleAction(pending, action) {
+        controls.disabled = true;
+        jingleStatus.textContent = pending;
+        showJingleError('');
+        try {
+            jingleStatus.textContent = await action();
+        } catch (err) {
+            jingleStatus.textContent = '';
+            showJingleError(err.message);
+        } finally {
+            controls.disabled = false;
+        }
+    }
+
+    function clearPreview() {
+        if (!previewUrl) return;
+        audio.pause();
+        audio.removeAttribute('src');
+        audio.load();
+        preview.hidden = true;
+        URL.revokeObjectURL(previewUrl);
+        previewUrl = null;
+    }
+
+    function updateUploadAction() {
+        const slot = slotSelect.value;
+        document.getElementById('jingle-submit').textContent = slot ? 'Replace jingle' : 'Upload jingle';
+        document.getElementById('jingle-overwrite').hidden = Boolean(slot) || clips.length < 3;
+    }
+
+    function clipButton(label, accessibleLabel, action) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = label;
+        button.setAttribute('aria-label', accessibleLabel);
+        button.addEventListener('click', action);
+        return button;
+    }
+
+    function renderJingles() {
+        clipList.replaceChildren();
+        slotSelect.replaceChildren(new Option('Add a new jingle', ''));
+        for (const { slot, duration_seconds: duration } of clips.sort((left, right) => left.slot - right.slot)) {
+            const row = clipList.insertRow();
+            row.insertCell().textContent = `Jingle ${slot}`;
+            row.insertCell().textContent = `${Number(duration.toFixed(2))} s`;
+            row.insertCell().append(
+                clipButton('Listen', `Listen to jingle ${slot}`, () => listenToJingle(slot)), ' ',
+                clipButton('Delete', `Delete jingle ${slot}`, () => deleteJingle(slot)),
+            );
+            slotSelect.add(new Option(`Replace jingle ${slot}`, slot));
+        }
+        document.getElementById('jingle-table').hidden = clips.length === 0;
+        document.getElementById('jingle-empty').hidden = clips.length !== 0;
+        updateUploadAction();
+    }
+
+    function listenToJingle(slot) {
+        return runJingleAction('Loading preview…', async () => {
+            const response = await apiRequest('GET', `${jingleEndpoint}/${slot}`);
+            const clip = await response.blob();
+            clearPreview();
+            previewUrl = URL.createObjectURL(clip);
+            document.getElementById('jingle-preview-title').textContent = `Jingle ${slot} preview`;
+            preview.hidden = false;
+            audio.src = previewUrl;
+            try {
+                await audio.play();
+            } catch (err) {
+                if (err.name === 'NotAllowedError') return 'Press play to listen to the preview.';
+                throw err;
+            }
+            return '';
+        });
+    }
+
+    function deleteJingle(slot) {
+        if (!confirm(`Delete jingle ${slot}?`)) return;
+        return runJingleAction('Deleting jingle…', async () => {
+            await api('DELETE', `${jingleEndpoint}/${slot}`);
+            clearPreview();
+            clips = clips.filter(clip => clip.slot !== slot);
+            renderJingles();
+            return `Jingle ${slot} deleted.`;
+        });
+    }
+
+    jingleForm.addEventListener('submit', event => {
+        event.preventDefault();
+        const file = fileInput.files[0];
+        if (!file) return;
+        if (file.size > uploadLimit) {
+            jingleStatus.textContent = '';
+            showJingleError(`Choose an audio file up to ${uploadLimit / 1000000} MB.`);
+            return;
+        }
+        const slot = slotSelect.value;
+        const endpoint = slot ? `${jingleEndpoint}/${slot}` : jingleEndpoint;
+        runJingleAction('Uploading jingle…', async () => {
+            const response = await apiRequest(slot ? 'PUT' : 'POST', endpoint, { body: file });
+            const clip = await response.json();
+            clearPreview();
+            fileInput.value = '';
+            clips = clips.filter(existing => existing.slot !== clip.slot);
+            clips.push(clip);
+            renderJingles();
+            return `Jingle ${clip.slot} ${slot ? 'replaced' : 'uploaded'}.`;
+        });
+    });
+
+    slotSelect.addEventListener('change', updateUploadAction);
+    window.addEventListener('pagehide', clearPreview);
+    runJingleAction('Loading jingles…', async () => {
+        clips = await api('GET', jingleEndpoint);
+        renderJingles();
+        return '';
+    });
+</script>
+{% endblock %}

@@ -24,7 +24,7 @@ class UserService:
     def __init__(self, db: Session):
         self.db = db
 
-    def get_all(self, skip: int = 0, limit: int = 100) -> List[User]:
+    def get_all(self, skip: int = 0, limit: int | None = 100) -> List[User]:
         stmt = (
             select(User)
             .options(

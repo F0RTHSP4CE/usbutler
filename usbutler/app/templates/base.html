@@ -68,44 +68,10 @@
             border: 1px solid #000;
         }
 
-        .token-box {
-            font-size: 0.75rem;
-            word-break: break-all;
-            white-space: normal;
-            background: #ffe;
-            border: 1px dashed #aa0;
-            padding: 0.3rem;
-            margin: 0.3rem 0;
-            cursor: pointer;
-            max-width: 200px;
-        }
-
         .inline-group {
             display: flex;
             align-items: center;
             gap: 0.3rem;
-        }
-
-        .cidr-input {
-            width: 10rem;
-        }
-
-        .username-input {
-            width: 9rem;
-        }
-
-        .token-indicator {
-            color: #090;
-            font-weight: bold;
-        }
-
-        .no-token {
-            color: #999;
-        }
-
-        .ident-item {
-            display: block;
-            line-height: 1.8;
         }
 
         .ident-meta {
@@ -122,18 +88,14 @@
             color: #9a6700;
         }
 
-        tr.user-inactive {
-            background: #eee;
-            color: #777;
-            opacity: 0.55;
-            filter: grayscale(1);
-        }
     </style>
+    {% block head %}{% endblock %}
 </head>
 
-<body>
+<body class="{% block body_class %}{% endblock %}">
+    {% block header %}
     <h1>USButler</h1>
-    <nav>
+    <nav aria-label="Main navigation">
         <a href="/">[Users]</a>
         <a href="/doors">[Doors]</a>
         {% if auth_enabled %}
@@ -142,7 +104,8 @@
         {% endif %}
     </nav>
     <hr>
-    <div id="alerts"></div>
+    {% endblock %}
+    <div id="alerts" aria-live="polite"></div>
     {% block content %}{% endblock %}
     <script>
         const API = '/api';
@@ -150,13 +113,11 @@
             const match = document.cookie.match(/(?:^|; )api_key=([^;]*)/);
             return match ? decodeURIComponent(match[1]) : null;
         }
-        async function api(method, endpoint, data = null) {
-            const headers = { 'Content-Type': 'application/json' };
+        async function apiRequest(method, endpoint, options = {}) {
+            const headers = new Headers(options.headers);
             const apiKey = getApiKey();
-            if (apiKey) headers['X-API-Key'] = apiKey;
-            const opts = { method, headers };
-            if (data) opts.body = JSON.stringify(data);
-            const res = await fetch(API + endpoint, opts);
+            if (apiKey) headers.set('X-API-Key', apiKey);
+            const res = await fetch(API + endpoint, { ...options, method, headers });
             if (!res.ok) {
                 const err = await res.json().catch(() => ({}));
                 const detail = Array.isArray(err.detail)
@@ -164,6 +125,13 @@
                     : err.detail;
                 throw new Error(detail || 'Request failed');
             }
+            return res;
+        }
+        async function api(method, endpoint, data = null) {
+            const res = await apiRequest(method, endpoint, {
+                headers: { 'Content-Type': 'application/json' },
+                body: data ? JSON.stringify(data) : undefined,
+            });
             return res.status === 204 ? null : res.json();
         }
         function showAlert(msg, type = 'info') {

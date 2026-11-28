@@ -16,6 +16,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
 import app.dependencies as dependencies
+from app.config import settings
 from app.database import Base
 from app.jingle_audio import MAX_UPLOAD_BYTES, SAMPLE_RATE
 from app.jingle_decoder import DecodeRequest
@@ -80,6 +81,24 @@ def source_wav(frames: int, amplitude: int = 12_000) -> bytes:
         clip.setparams((1, 2, SAMPLE_RATE, 0, "NONE", "not compressed"))
         clip.writeframes(struct.pack("<h", amplitude) * frames)
     return output.getvalue()
+
+
+def test_jingle_management_page_requires_admin_session(system, monkeypatch):
+    client, _, alice = system
+    page_url = "/users/2/jingles"
+    response = client.get(page_url, headers=alice, follow_redirects=False)
+    assert response.status_code == 302 and response.headers["location"] == "/login"
+
+    client.cookies.set("api_key", ADMIN["X-API-Key"])
+    assert f'href="{page_url}"' in client.get("/").text
+    response = client.get(page_url)
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    assert "Jingles for bob" in response.text and 'data-upload-limit="10000000"' in response.text
+    assert client.get("/users/999/jingles").status_code == 404
+
+    monkeypatch.setattr(settings, "ADMIN_PASSWORD", "")
+    assert f'href="{page_url}"' not in client.get("/").text
+    assert client.get(page_url).status_code == 503
 
 
 def test_cross_user_upload_trim_fade_and_replace(system, decoder):

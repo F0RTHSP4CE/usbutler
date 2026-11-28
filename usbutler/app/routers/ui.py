@@ -7,6 +7,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from app.config import settings
 from app.dependencies import ServicesDepUI, UiSessionAuth
+from app.jingle_audio import MAX_SECONDS, MAX_UPLOAD_BYTES
 
 router = APIRouter(tags=["ui"])
 templates = Jinja2Templates(directory="app/templates")
@@ -63,7 +64,7 @@ async def index(
     request: Request,
     s: ServicesDepUI,
 ):
-    users = s.users.get_all()
+    users = sorted(s.users.get_all(limit=None), key=lambda user: user.username.casefold())
     rolling_all_enabled = bool(users) and all(
         user.mifare_rotation_enabled for user in users
     )
@@ -74,9 +75,9 @@ async def index(
             last_scan_identifier = s.identifiers.get_by_value(last_scan["value"])
 
     response = templates.TemplateResponse(
+        request,
         "index.html",
         {
-            "request": request,
             "users": users,
             "rolling_all_enabled": rolling_all_enabled,
             "last_scan": last_scan,
@@ -120,6 +121,29 @@ async def doors_page(
     )
     response.headers["Cache-Control"] = "no-store"
     return response
+
+
+@router.get("/users/{user_id}/jingles", response_class=HTMLResponse)
+def user_jingles_page(request: Request, user_id: int, s: ServicesDepUI):
+    if not settings.ADMIN_PASSWORD:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Set ADMIN_PASSWORD to manage jingles",
+        )
+    user = s.users.get_by_id(user_id)
+    if user is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    return templates.TemplateResponse(
+        request,
+        "jingles.html",
+        {
+            "auth_enabled": True,
+            "user": user,
+            "max_upload_bytes": MAX_UPLOAD_BYTES,
+            "max_seconds": MAX_SECONDS,
+        },
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.get("/hooks", response_class=HTMLResponse)

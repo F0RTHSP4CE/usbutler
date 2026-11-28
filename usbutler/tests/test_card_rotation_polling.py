@@ -323,7 +323,7 @@ def test_admin_ui_has_opt_in_checkbox_without_raw_uuid_history(db):
     assert "MIFARE Rotation" in html
     assert "mifare_rotation_enabled" in html
     assert "checked" in html
-    assert "Disable rolling for all users" in html
+    assert "Disable MIFARE rotation for all" in html
     assert "/users/mifare-rotation/all" in html
     assert "mifare-enrolled" in html
     assert "enrolled · 1 accepted UUID" in html
@@ -331,7 +331,7 @@ def test_admin_ui_has_opt_in_checkbox_without_raw_uuid_history(db):
     assert prepared.target_uuid not in html
 
 
-def test_admin_ui_grays_out_inactive_user_row(db):
+def test_admin_ui_marks_inactive_user_in_directory(db):
     user, _, _ = setup_access(db)
     UserService(db).update(user.id, UserUpdate(status=UserStatus.INACTIVE))
 
@@ -343,7 +343,8 @@ def test_admin_ui_grays_out_inactive_user_row(db):
         auth_enabled=False,
     )
 
-    assert '<tr class="user-inactive">' in html
+    assert 'class="user-item user-inactive"' in html
+    assert '<span class="user-status">Inactive</span>' in html
 
 
 class PollingReader:

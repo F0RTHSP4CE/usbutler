@@ -50,6 +50,7 @@ class LastScanResponse(BaseModel):
     value: Optional[str] = None
     type: Optional[IdentifierType] = None
     scanned_at: Optional[datetime] = None
+    identifier_id: Optional[int] = None
     user_id: Optional[int] = None
     username: Optional[str] = None
 

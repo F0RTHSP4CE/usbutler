@@ -51,6 +51,7 @@ def get_last_scan(s: ServicesDep):
         value=last_scan["value"],
         type=last_scan["type"],
         scanned_at=last_scan["scanned_at"],
+        identifier_id=identifier.id if identifier else None,
         user_id=user_id,
         username=username,
     )
