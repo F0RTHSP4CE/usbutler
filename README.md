@@ -61,6 +61,8 @@ card or API open, the app picks one clip at random, at most once per user per da
 across all enabled doors. `JINGLE_TIMEZONE` controls when the limit resets and
 defaults to `UTC`. API opens with `on_behalf_of` use that exact username's clips
 and daily allowance. Physical buttons are silent.
+Use **Reset all jingle cooldowns** on the **Doors** page to let everyone play
+another jingle on their next eligible door opening.
 
 In the web UI, open **Users** and select **Jingles** next to a user to listen to,
 upload, replace, or delete their clips.

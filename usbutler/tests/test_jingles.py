@@ -269,6 +269,36 @@ def test_door_selection_and_delegated_opening_limit(system, monkeypatch):
     assert played == [b"bob", b"alice"]
 
 
+def test_admin_can_reset_all_jingle_cooldowns(system, monkeypatch):
+    client, sessions, alice = system
+    url = "/api/doors/jingles/reset-cooldowns"
+    day = date(2026, 8, 1)
+    clips = {1: b"alice", 2: b"bob"}
+    with sessions() as db:
+        for user_id, clip in clips.items():
+            JingleService(db).save(user_id, None, clip, 1)
+
+    player = jingle_player.JinglePlayer(sessions)
+    for user_id, clip in clips.items():
+        assert player._claim_clip(user_id, None, day) == clip
+
+    assert client.post(url).status_code == 401
+    assert client.post(url, headers=alice).status_code == 403
+    for user_id in clips:
+        assert player._claim_clip(user_id, None, day) is None
+
+    client.cookies.set("api_key", ADMIN["X-API-Key"])
+    assert 'id="resetJingleCooldownsBtn"' in client.get("/doors").text
+    assert client.post(url, headers=ADMIN).status_code == 204
+    assert client.post(url, headers=ADMIN).status_code == 204
+    for user_id, clip in clips.items():
+        assert player._claim_clip(user_id, None, day) == clip
+        assert player._claim_clip(user_id, None, day) is None
+
+    monkeypatch.setattr(settings, "ADMIN_PASSWORD", "")
+    assert 'id="resetJingleCooldownsBtn"' not in client.get("/doors").text
+
+
 def test_concurrent_daily_claims_persist_and_reset(system):
     _, sessions, _ = system
     with sessions() as db:

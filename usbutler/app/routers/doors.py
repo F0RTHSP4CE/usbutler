@@ -77,6 +77,15 @@ def create_door(door_data: DoorCreate, s: ServicesDep):
     return door
 
 
+@router.post(
+    "/jingles/reset-cooldowns",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_admin)],
+)
+def reset_jingle_cooldowns(s: ServicesDep) -> None:
+    s.users.reset_jingle_cooldowns()
+
+
 @router.get("/{door_id}", response_model=DoorResponse)
 def get_door(door_id: int, s: ServicesDep):
     if door := s.doors.get_by_id(door_id):

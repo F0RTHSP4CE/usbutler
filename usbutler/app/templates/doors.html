@@ -41,6 +41,13 @@
 
 <div class="section">
     <h2>Doors</h2>
+    {% if auth_enabled %}
+    <div class="form-row">
+        <button type="button" id="resetJingleCooldownsBtn" onclick="doorController.resetJingleCooldowns(this)">
+            Reset all jingle cooldowns
+        </button>
+    </div>
+    {% endif %}
     <table>
         <tr>
             <th>ID</th>
@@ -210,6 +217,18 @@
                 showAlert(e.message, 'danger');
             } finally {
                 checkbox.disabled = false;
+            }
+        },
+
+        async resetJingleCooldowns(button) {
+            button.disabled = true;
+            try {
+                await api('POST', '/doors/jingles/reset-cooldowns');
+                showAlert('Jingle cooldowns reset for all users');
+            } catch (e) {
+                showAlert(e.message, 'danger');
+            } finally {
+                button.disabled = false;
             }
         },
 

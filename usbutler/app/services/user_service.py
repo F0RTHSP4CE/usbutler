@@ -43,6 +43,14 @@ class UserService:
         self.db.commit()
         return int(getattr(result, "rowcount", 0) or 0)
 
+    def reset_jingle_cooldowns(self) -> None:
+        self.db.execute(
+            update(User)
+            .where(User.last_jingle_day.is_not(None))
+            .values(last_jingle_day=None)
+        )
+        self.db.commit()
+
     def get_by_id(self, user_id: int) -> Optional[User]:
         stmt = (
             select(User)
