@@ -4,6 +4,7 @@ import io
 import shutil
 import socketserver
 import struct
+import subprocess
 import wave
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
@@ -148,6 +149,22 @@ def test_cross_user_upload_trim_fade_and_replace(system, decoder):
     assert client.get(f"{url}/3", headers=alice).status_code == 404
     assert client.delete("/api/users/2", headers=ADMIN).status_code == 204
     assert client.get(f"{url}/2", headers=alice).status_code == 404
+
+
+def test_jingle_decoder_timeout_returns_service_unavailable(
+    system, decoder, monkeypatch
+):
+    client, _, alice = system
+
+    def time_out(command, *, timeout, **kwargs):
+        raise subprocess.TimeoutExpired(command, timeout)
+
+    monkeypatch.setattr("app.jingle_decoder.subprocess.run", time_out)
+    response = client.post(
+        "/api/users/2/jingles", content=source_wav(4800), headers=alice
+    )
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Audio decoder unavailable"
 
 
 def test_door_selection_and_delegated_opening_limit(system, monkeypatch):

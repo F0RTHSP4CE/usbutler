@@ -30,11 +30,11 @@ INPUT = [
 
 
 def decode_audio(upload: bytes) -> bytes:
+    # FFmpeg and FFprobe report errors to the decoder container's stderr.
     probe = subprocess.run(
         ["ffprobe", *INPUT, "-show_entries", "stream=codec_type", "-of", "csv=p=0"],
         input=upload,
         stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
         timeout=5,
     )
     if probe.returncode or probe.stdout.split() != [b"audio"]:
@@ -66,7 +66,6 @@ def decode_audio(upload: bytes) -> bytes:
         ],
         input=upload,
         stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
         timeout=8,
     )
     if decoded.returncode or not 0 < len(decoded.stdout) <= MAX_PCM_BYTES:
@@ -85,9 +84,9 @@ class DecodeRequest(socketserver.StreamRequestHandler):
             if not 0 < len(upload) <= MAX_UPLOAD_BYTES:
                 raise ValueError("Invalid upload size")
             response = b"\x00" + decode_audio(upload)
-        except (ValueError, subprocess.TimeoutExpired):
+        except ValueError:
             response = b"\x01"
-        except OSError:
+        except (OSError, subprocess.TimeoutExpired):
             logger.exception("Jingle decoder failed")
             response = b"\x02"
         try:
