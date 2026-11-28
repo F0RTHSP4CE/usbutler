@@ -7,7 +7,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from app.config import settings
 from app.dependencies import ServicesDepUI, UiSessionAuth
-from app.jingle_audio import MAX_UPLOAD_BYTES
+from app.jingle_audio import MAX_FADE_SECONDS, MAX_JINGLE_SECONDS, MAX_UPLOAD_BYTES
 from app.services.jingle_service import JingleService
 
 router = APIRouter(tags=["ui"])
@@ -140,6 +140,8 @@ def jingles_page(request: Request, s: ServicesDepUI, user_id: int | None = None)
             "users": users,
             "user": user,
             "max_upload_bytes": MAX_UPLOAD_BYTES,
+            "max_jingle_seconds": MAX_JINGLE_SECONDS,
+            "max_fade_seconds": MAX_FADE_SECONDS,
         },
         headers={"Cache-Control": "no-store"},
     )

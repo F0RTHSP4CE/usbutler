@@ -6,7 +6,13 @@ from dataclasses import dataclass
 from itertools import repeat
 
 MAX_UPLOAD_BYTES = 10_000_000
+MAX_JINGLE_SECONDS = 15
+MAX_FADE_SECONDS = 5
 PCM_SUBFORMAT = bytes.fromhex("0100000000001000800000aa00389b71")
+
+
+class JingleTooLong(ValueError):
+    """The WAV file exceeds the upload duration limit."""
 
 
 @dataclass(frozen=True)
@@ -83,13 +89,21 @@ def parse_pcm_wav(wav: bytes | bytearray) -> PcmWave:
 
 def prepare_wav(upload: bytearray, *, fade: bool = True) -> tuple[bytes, float]:
     pcm = parse_pcm_wav(upload)
+    if pcm.frame_count > MAX_JINGLE_SECONDS * pcm.sample_rate:
+        raise JingleTooLong(f"Jingles must be {MAX_JINGLE_SECONDS} seconds or shorter")
+    duration = pcm.duration
     if fade:
-        fade_frames = max(1, min(pcm.sample_rate // 2, pcm.frame_count // 2))
+        if duration <= 5:
+            fade_seconds = duration / 5
+        else:
+            portion = (duration - 5) / (MAX_JINGLE_SECONDS - 5)
+            fade_seconds = 1 + (MAX_FADE_SECONDS - 1) * portion
+        fade_frames = max(1, round(fade_seconds * pcm.sample_rate))
         fade_start = pcm.data_end - fade_frames * pcm.frame_size
         fade_steps = max(1, fade_frames - 1)
         gains = (frame / fade_steps for frame in range(fade_frames - 1, -1, -1))
         _scale_pcm_frames(upload, pcm, fade_start, gains)
-    return bytes(upload), pcm.duration
+    return bytes(upload), duration
 
 
 def apply_volume(wav: bytes, pcm: PcmWave, volume: int) -> bytes:

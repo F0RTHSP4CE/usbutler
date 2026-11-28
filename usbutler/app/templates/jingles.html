@@ -41,8 +41,8 @@
                 <label for="jingle-file">Audio file</label>
                 <input id="jingle-file" type="file" required aria-describedby="jingle-upload-help"
                        accept=".wav,audio/wav,audio/x-wav">
-                <p id="jingle-upload-help">Uncompressed PCM WAV up to {{ max_upload_bytes // 1000000 }} MB.
-                    Clips fade out at the end.</p>
+                <p id="jingle-upload-help">Uncompressed PCM WAV up to {{ max_jingle_seconds }} seconds and
+                    {{ max_upload_bytes // 1000000 }} MB. Clips fade out over their last {{ max_fade_seconds }} seconds or less.</p>
             </div>
             <div class="form-row">
                 <label for="jingle-slot">Save as</label>

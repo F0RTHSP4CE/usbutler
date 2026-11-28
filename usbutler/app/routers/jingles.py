@@ -10,7 +10,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
 from app.dependencies import DbSession, verify_api_key
-from app.jingle_audio import MAX_UPLOAD_BYTES, prepare_wav
+from app.jingle_audio import MAX_UPLOAD_BYTES, JingleTooLong, prepare_wav
 from app.models.user import User
 from app.schemas.jingle import JingleResponse
 from app.services.jingle_service import JingleService
@@ -77,6 +77,8 @@ async def save_upload(
         upload = await read_upload(request)
         try:
             wav, duration = await run_in_threadpool(prepare_wav, upload, fade=fade)
+        except JingleTooLong as exc:
+            raise HTTPException(HTTPStatus.UNPROCESSABLE_ENTITY, str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(
                 HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Upload an uncompressed PCM WAV file"

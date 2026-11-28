@@ -75,7 +75,9 @@ Use `X-API-Key` to manage clips for any user under `/api/users/{user_id}/jingles
 all three slots are full. Append `/{slot}` for `GET` (WAV playback), `PUT`
 (replace or fill that slot), and `DELETE`. Send the file as the request body.
 Uploads accept uncompressed 8-, 16-, 24-, or 32-bit integer PCM WAV files up to
-10 MB (10,000,000 bytes). The app fades out the tail by default. Clients that
+15 seconds and 10 MB (10,000,000 bytes). The default fade-out is 1 second for a
+5-second clip, 3 seconds for a 10-second clip, and 5 seconds for a 15-second clip.
+For clips shorter than 5 seconds, the fade covers the last 20%. Clients that
 already process the audio, such as Botka, can pass `?fade=false` on `POST` and
 `PUT` to store the validated WAV as supplied.
 

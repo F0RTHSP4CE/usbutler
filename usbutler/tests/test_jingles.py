@@ -92,6 +92,7 @@ def test_jingle_management_page_requires_admin_session(system, monkeypatch):
     assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
     assert '<option value="2" selected>bob</option>' in response.text
     assert 'data-user-id="2" data-upload-limit="10000000"' in response.text
+    assert "Uncompressed PCM WAV up to 15 seconds" in response.text
     assert "Jingles for bob" in response.text
     assert client.get(f"{page_url}?user_id=999").status_code == 404
     assert client.get(old_url, follow_redirects=False).headers["location"] == user_url
@@ -118,31 +119,28 @@ def test_cross_user_upload_fade_and_replace(system):
         client.put(f"{url}/1", content=b"not audio", headers=alice).status_code == 415
     )
     assert client.get(f"{url}/1", headers=alice).content == previous
+    response = client.post(url, content=source_wav(15 * 48_000 + 1), headers=alice)
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Jingles must be 15 seconds or shorter"
+    assert client.get(f"{url}/1", headers=alice).content == previous
 
-    frames = (MAX_UPLOAD_BYTES - 44) // 2
-    exact_cap = source_wav(frames)
+    frames = (MAX_UPLOAD_BYTES - 44) // 4
+    exact_cap = source_wav(frames, rate=192_000, samples=(12_000, -8_000))
     assert len(exact_cap) == MAX_UPLOAD_BYTES
     assert client.post(url, content=exact_cap + b"x", headers=alice).status_code == 413
     assert (
         client.post(url, content=iter((exact_cap, b"x")), headers=alice).status_code
         == 413
     )
-    response = client.post(url, content=exact_cap, headers=alice)
+    response = client.post(f"{url}?fade=false", content=exact_cap, headers=alice)
     assert response.status_code == 201
     assert response.json()["slot"] == 1
-    assert response.json()["duration_seconds"] == frames / 48_000
+    assert response.json()["duration_seconds"] == frames / 192_000
     assert [item["slot"] for item in client.get(url, headers=alice).json()] == [1, 2, 3]
 
     response = client.get(f"{url}/1", headers=alice)
     assert response.headers["content-type"] == "audio/wav"
-    with wave.open(io.BytesIO(response.content)) as clip:
-        assert clip.getnframes() == frames
-        clip.setpos(frames - 19_200)
-        before = int.from_bytes(clip.readframes(1), "little", signed=True)
-        clip.setpos(frames - 4_800)
-        after = int.from_bytes(clip.readframes(1), "little", signed=True)
-        clip.setpos(clip.getnframes() - 1)
-        assert before > after > 0 and clip.readframes(1) == b"\0\0"
+    assert response.content == exact_cap
 
     response = client.put(f"{url}/2", content=short, headers=alice)
     assert response.status_code == 200 and response.json()["duration_seconds"] == 0.1
@@ -150,6 +148,24 @@ def test_cross_user_upload_fade_and_replace(system):
     assert client.get(f"{url}/3", headers=alice).status_code == 404
     assert client.delete("/api/users/2", headers=ADMIN).status_code == 204
     assert client.get(f"{url}/2", headers=alice).status_code == 404
+
+
+@pytest.mark.parametrize(("duration", "fade_seconds"), [(5, 1), (10, 3), (15, 5)])
+def test_uploaded_wav_fade_scales_with_duration(system, duration, fade_seconds):
+    client, _, alice = system
+    url = "/api/users/2/jingles"
+    rate = 8_000
+    wav = source_wav(duration * rate, rate=rate)
+
+    response = client.post(url, content=wav, headers=alice)
+    assert response.status_code == 201
+    assert response.json()["duration_seconds"] == duration
+    stored = client.get(f"{url}/1", headers=alice).content
+    fade_start = len(wav) - fade_seconds * rate * 2
+    assert len(stored) == len(wav) and stored[:fade_start] == wav[:fade_start]
+    midpoint = fade_start + fade_seconds * rate
+    assert struct.unpack_from("<h", stored, midpoint)[0] == pytest.approx(6_000, abs=1)
+    assert stored[-2:] == b"\0\0"
 
 
 def test_upload_fades_original_stereo_wav_and_preserves_metadata(system):
@@ -170,11 +186,11 @@ def test_upload_fades_original_stereo_wav_and_preserves_metadata(system):
     )
     assert response.status_code == 201 and response.json()["duration_seconds"] == 1
     stored = client.get(f"{url}/1", headers=alice).content
-    fade_start = len(wav) - 22_050 * 4
+    fade_start = len(wav) - 8_820 * 4
     assert len(stored) == len(wav) and stored[:fade_start] == wav[:fade_start]
-    middle = len(stored) - 11_025 * 4
+    middle = len(stored) - 4_410 * 4
     left, right = struct.unpack_from("<hh", stored, middle)
-    assert (left, right) == (6_000, -4_000)
+    assert (left, right) == pytest.approx((6_000, -4_000), abs=1)
     assert stored[-4:] == b"\0\0\0\0"
 
 
@@ -197,6 +213,15 @@ def test_preprocessed_wav_is_validated_and_stored_without_a_second_fade(
         method, f"{url}{slot_path}?fade=false", content=b"not WAV", headers=alice
     )
     assert response.status_code == 415
+    assert client.get(f"{url}/1", headers=alice).content == wav
+
+    response = client.request(
+        method,
+        f"{url}{slot_path}?fade=false",
+        content=source_wav(15 * 44_100 + 1, rate=44_100),
+        headers=alice,
+    )
+    assert response.status_code == 422
     assert client.get(f"{url}/1", headers=alice).content == wav
 
 
