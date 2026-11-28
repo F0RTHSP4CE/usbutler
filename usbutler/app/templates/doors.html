@@ -42,13 +42,12 @@
 <div class="section">
     <h2>Doors</h2>
     {% if auth_enabled %}
-    <form class="form-row" onsubmit="event.preventDefault(); doorController.setJingleVolume(this)">
+    <div class="form-row">
         <label for="jingleVolume">Jingle volume</label>
-        <input id="jingleVolume" name="volume" type="range" min="0" max="100" value="{{ jingle_volume }}"
-            oninput="this.form.elements.volumeValue.value = this.value + '%'">
-        <output for="jingleVolume" name="volumeValue">{{ jingle_volume }}%</output>
-        <button type="submit" name="saveVolume">Save volume</button>
-    </form>
+        <input id="jingleVolume" type="range" min="0" max="100" value="{{ jingle_volume }}"
+            oninput="doorController.showJingleVolume(this)" onchange="doorController.setJingleVolume(this)">
+        <output id="jingleVolumeValue" for="jingleVolume">{{ jingle_volume }}%</output>
+    </div>
     <div class="form-row">
         <button type="button" id="resetJingleCooldownsBtn" onclick="doorController.resetJingleCooldowns(this)">
             Reset all jingle cooldowns
@@ -124,6 +123,8 @@
 {% block scripts %}
 <script>
     const doorController = {
+        volumeSave: Promise.resolve(),
+        savingVolume: false,
         elements: {
             get editId() { return document.getElementById('doorEditId'); },
             get name() { return document.getElementById('doorName'); },
@@ -227,18 +228,29 @@
             }
         },
 
-        async setJingleVolume(form) {
-            const { volume, saveVolume } = form.elements;
-            const value = Number(volume.value);
-            volume.disabled = saveVolume.disabled = true;
-            try {
-                await api('PUT', '/doors/jingles/volume', { volume: value });
-                showAlert(`Jingle volume saved at ${value}%`);
-            } catch (e) {
-                showAlert(e.message, 'danger');
-            } finally {
-                volume.disabled = saveVolume.disabled = false;
-            }
+        showJingleVolume(input) {
+            document.getElementById('jingleVolumeValue').value = `${input.value}%`;
+        },
+
+        setJingleVolume(input) {
+            const value = input.value;
+            this.volumeSave = this.volumeSave.then(async () => {
+                if (value !== input.value || value === input.defaultValue) return;
+                this.savingVolume = true;
+                try {
+                    await api('PUT', '/doors/jingles/volume', { volume: Number(value) });
+                    input.defaultValue = value;
+                    if (value === input.value) showAlert(`Jingle volume saved at ${value}%`);
+                } catch (e) {
+                    if (value === input.value) {
+                        input.value = input.defaultValue;
+                        this.showJingleVolume(input);
+                        showAlert(e.message, 'danger');
+                    }
+                } finally {
+                    this.savingVolume = false;
+                }
+            });
         },
 
         async resetJingleCooldowns(button) {
@@ -279,6 +291,8 @@
         try {
             const event = await api('GET', '/doors/last-event');
             const lastTimestamp = '{{ last_event.timestamp.isoformat() if last_event else "" }}';
+            const volume = document.getElementById('jingleVolume');
+            if (doorController.savingVolume || (volume && volume.value !== volume.defaultValue)) return;
             if (event.timestamp && event.timestamp !== lastTimestamp) {
                 location.reload();
             }

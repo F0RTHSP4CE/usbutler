@@ -88,7 +88,6 @@ class JinglePlayer:
 
 def play_wav(wav: bytes, *, volume: int = 100) -> None:
     pcm = parse_pcm_wav(wav)
-    wav = apply_volume(wav, pcm, volume)
     if settings.JINGLE_AUDIO_BACKEND == "pipewire":
         command = [
             "pw-play",
@@ -99,12 +98,14 @@ def play_wav(wav: bytes, *, volume: int = 100) -> None:
             str(pcm.channels),
             "--format",
             ("u8", "s16", "s24", "s32")[pcm.sample_width - 1],
+            "--volume",
+            str(volume / 100),
             "-",
         ]
         audio = wav[pcm.data_start : pcm.data_end]
     elif settings.JINGLE_AUDIO_BACKEND == "alsa":
-        command = ["aplay", "-q", "-D", "default", "-t", "wav", "-"]
-        audio = wav
+        command = ["aplay", "-q", "-D", "default", "--start-delay=1", "-t", "wav", "-"]
+        audio = apply_volume(wav, pcm, volume)
     else:
         raise ValueError(
             f"Unknown JINGLE_AUDIO_BACKEND: {settings.JINGLE_AUDIO_BACKEND}"

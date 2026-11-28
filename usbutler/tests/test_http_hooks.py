@@ -251,7 +251,7 @@ def test_successful_api_opens_queue_hooks_with_caller_identity(
         "success"
     ]
     assert client.post(url, headers=ADMIN, json={}).json()["success"]
-    monkeypatch.setattr(control, "_simulate_gpio", lambda door: False)
+    monkeypatch.setattr(control, "_simulate_gpio", lambda door, on_unlock: False)
     assert client.post(url, headers=ADMIN, json={}).json()["success"] is False
 
     assert [(e.event_type, e.username, e.user_id, e.on_behalf_of) for e in events] == [

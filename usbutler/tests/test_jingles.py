@@ -218,6 +218,8 @@ def test_pipewire_plays_uploaded_wav_at_its_original_rate_and_duration(monkeypat
             "2",
             "--format",
             "s16",
+            "--volume",
+            "1.0",
             "-",
         ],
         input=wav[44:],
@@ -256,10 +258,14 @@ def test_jingle_volume_controls_playback_without_changing_the_clip(
     player.queue(2, None)
     run.assert_called_once()
     audio = run.call_args.kwargs["input"]
+    command = run.call_args.args[0]
     if backend == "alsa":
+        assert "--start-delay=1" in command
         assert audio[:44] == wav[:44]
-        audio = audio[44:]
-    assert audio == struct.pack("<hh", 3_000, -2_000) * 4_800
+        assert audio[44:] == struct.pack("<hh", 3_000, -2_000) * 4_800
+    else:
+        assert command[command.index("--volume") + 1] == "0.25"
+        assert audio == wav[44:]
     assert client.get("/api/users/2/jingles/1", headers=alice).content == wav
 
 
@@ -272,7 +278,14 @@ def test_door_selection_and_delegated_opening_limit(system, monkeypatch):
 
     control = dependencies.get_registry().door_control_service
     control._gpio_available = False
-    monkeypatch.setattr(control, "_simulate_gpio", lambda door: door.id != 3)
+
+    def simulate_gpio(door, on_unlock):
+        if door.id == 3:
+            return False
+        on_unlock()
+        return True
+
+    monkeypatch.setattr(control, "_simulate_gpio", simulate_gpio)
     monkeypatch.setattr(control, "_queue_hooks", lambda *args: None)
     monkeypatch.setattr(control, "_persist_event_async", lambda *args: None)
     played = []

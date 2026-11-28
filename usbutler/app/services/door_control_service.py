@@ -320,28 +320,37 @@ class DoorControlService:
         lock = self._pin_locks.get(pin)
         released = self._pin_released.get(pin)
 
+        def on_unlock() -> None:
+            if not (
+                self._jingle_player
+                and door.jingle_enabled
+                and event_type in (DoorEventType.API, DoorEventType.CARD)
+            ):
+                return
+            jingle_username = on_behalf_of
+            if (
+                not jingle_username
+                and user_id is None
+                and event_type is DoorEventType.CARD
+            ):
+                jingle_username = username
+            try:
+                self._jingle_player.queue(user_id, jingle_username)
+            except Exception:
+                logger.exception("Could not queue jingle for '%s'", door.name)
+
         try:
             if lock:
                 lock.acquire()
             self._pin_in_output[pin] = True
-            if released:
-                if not released.wait(timeout=5.0):
-                    logger.error(
-                        f"Timeout waiting for button monitor to release pin {pin}"
-                    )
-                    success = False
-                else:
-                    success = (
-                        self._control_gpio(door)
-                        if self._gpio_available
-                        else self._simulate_gpio(door)
-                    )
+            if released and not released.wait(timeout=5.0):
+                logger.error(f"Timeout waiting for button monitor to release pin {pin}")
+                success = False
             else:
-                success = (
-                    self._control_gpio(door)
-                    if self._gpio_available
-                    else self._simulate_gpio(door)
+                actuate = (
+                    self._control_gpio if self._gpio_available else self._simulate_gpio
                 )
+                success = actuate(door, on_unlock)
         except Exception as e:
             logger.error(f"Error opening door '{door.name}': {e}")
             success = False
@@ -356,22 +365,9 @@ class DoorControlService:
         )
         if success:
             self._queue_hooks(door, event_type, username, user_id, on_behalf_of)
-            if (
-                self._jingle_player
-                and door.jingle_enabled
-                and event_type in (DoorEventType.API, DoorEventType.CARD)
-            ):
-                jingle_username = on_behalf_of
-                if (
-                    not jingle_username
-                    and user_id is None
-                    and event_type is DoorEventType.CARD
-                ):
-                    jingle_username = username
-                self._jingle_player.queue(user_id, jingle_username)
         return success
 
-    def _control_gpio(self, door: DoorSnapshot) -> bool:
+    def _control_gpio(self, door: DoorSnapshot, on_unlock: Callable[[], None]) -> bool:
         import gpiod
         from gpiod.line import Direction, Value
 
@@ -385,6 +381,7 @@ class DoorControlService:
                 config={door.gpio_pin: gpiod.LineSettings(direction=Direction.OUTPUT)},
             ) as req:
                 req.set_value(door.gpio_pin, active)
+                on_unlock()
                 time.sleep(door.open_hold_time)
                 req.set_value(door.gpio_pin, inactive)
             return True
@@ -392,8 +389,9 @@ class DoorControlService:
             logger.error(f"GPIO error for '{door.name}': {e}")
             return False
 
-    def _simulate_gpio(self, door: DoorSnapshot) -> bool:
+    def _simulate_gpio(self, door: DoorSnapshot, on_unlock: Callable[[], None]) -> bool:
         logger.info(f"[SIM] GPIO {door.gpio_pin} active")
+        on_unlock()
         time.sleep(door.open_hold_time)
         logger.info(f"[SIM] GPIO {door.gpio_pin} inactive")
         return True
