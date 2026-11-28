@@ -43,6 +43,14 @@ class DoorService:
         self.db.refresh(door)
         return door
 
+    def set_jingles_enabled(self, door_id: int, enabled: bool) -> Door | None:
+        door = self.get_by_id(door_id)
+        if door is not None:
+            door.jingle_enabled = enabled
+            self.db.commit()
+            self.db.refresh(door)
+        return door
+
     def delete(self, door_id: int) -> bool:
         door = self.get_by_id(door_id)
         if not door:

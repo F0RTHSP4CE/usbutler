@@ -27,6 +27,10 @@ RUN apt-get update && apt-get install -y \
     udev \
     # sqlite3 for database management
     sqlite3 \
+    # Playback through the host's default audio output
+    alsa-utils \
+    pipewire-bin \
+    tzdata \
     # Clean up
     && rm -rf /var/lib/apt/lists/* \
     && apt-get autoremove -y \

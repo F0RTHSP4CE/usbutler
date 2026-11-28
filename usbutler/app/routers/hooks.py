@@ -1,15 +1,9 @@
 """Administrator API for HTTP hook configuration."""
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, status
 
-from app.dependencies import ApiKeyAuth, ServicesDep
+from app.dependencies import ServicesDep, require_admin
 from app.schemas.http_hook import HttpHookConfig, HttpHookResponse
-
-
-def require_admin(caller: ApiKeyAuth, response: Response) -> None:
-    if caller is not None:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Administrator access required")
-    response.headers["Cache-Control"] = "no-store"
 
 
 router = APIRouter(

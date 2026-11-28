@@ -2,13 +2,14 @@
 
 import math
 from typing import List, Optional
-from fastapi import APIRouter, HTTPException, Query, status
-from app.dependencies import CallerDep, ServicesDep
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from app.dependencies import CallerDep, ServicesDep, require_admin
 from app.models.door_event import DoorEventType
 from app.schemas.door import (
     DoorCreate,
     DoorEventListResponse,
     DoorEventResponse,
+    DoorJingleUpdate,
     DoorOpenRequest,
     DoorOpenResponse,
     DoorResponse,
@@ -108,6 +109,18 @@ def delete_door(door_id: int, s: ServicesDep):
     if not s.doors.delete(door_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"Door {door_id} not found")
     _refresh_monitoring(s)
+
+
+@router.put(
+    "/{door_id}/jingles",
+    response_model=DoorResponse,
+    dependencies=[Depends(require_admin)],
+)
+def set_door_jingles(door_id: int, data: DoorJingleUpdate, s: ServicesDep):
+    door = s.doors.set_jingles_enabled(door_id, data.enabled)
+    if door is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"Door {door_id} not found")
+    return door
 
 
 @router.post("/{door_id}/open", response_model=DoorOpenResponse)

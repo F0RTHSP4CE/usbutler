@@ -1,7 +1,7 @@
 """Door model."""
 
 from typing import TYPE_CHECKING, List
-from sqlalchemy import String, Integer, Boolean, Float
+from sqlalchemy import String, Integer, Boolean, Float, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.database import Base
 
@@ -17,6 +17,9 @@ class Door(Base):
     gpio_pin: Mapped[int] = mapped_column(Integer)
     gpio_active_low: Mapped[bool] = mapped_column(Boolean, default=False)
     open_hold_time: Mapped[float] = mapped_column(Float, default=3.0)
+    jingle_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )
     events: Mapped[List["DoorEvent"]] = relationship(
         "DoorEvent", back_populates="door", cascade="all, delete-orphan"
     )

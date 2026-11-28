@@ -3,6 +3,8 @@ services:
     build: usbutler
     container_name: usbutler
     restart: always
+    depends_on:
+      - jingle-decoder
     privileged: true
     network_mode: host
     devices:
@@ -12,9 +14,28 @@ services:
       - ./config:/app/config:ro
       - /run/udev:/run/udev:ro
       - usbutler-data:/app/data
+      - jingle-decoder-socket:/run/jingle-decoder:ro
     env_file:
       - .env
       - .env.secrets
 
+  jingle-decoder:
+    build:
+      context: usbutler
+      dockerfile: Dockerfile.decoder
+    restart: always
+    network_mode: none
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    cpus: 1.0
+    mem_limit: 192m
+    pids_limit: 64
+    volumes:
+      - jingle-decoder-socket:/run/jingle-decoder
+
 volumes:
   usbutler-data:
+  jingle-decoder-socket:

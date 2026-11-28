@@ -10,6 +10,16 @@ from app.models.user import User
 from app.schemas.user import UserCreate, UserUpdate
 
 
+def lock_user(db: Session, user_id: int) -> bool:
+    """Serialize jingle slot changes and user deletion, including on SQLite."""
+    result = db.execute(
+        update(User)
+        .where(User.id == user_id)
+        .values(last_jingle_day=User.last_jingle_day)
+    )
+    return result.rowcount == 1
+
+
 class UserService:
     def __init__(self, db: Session):
         self.db = db
@@ -91,9 +101,10 @@ class UserService:
         return user
 
     def delete(self, user_id: int) -> bool:
-        user = self.get_by_id(user_id)
-        if not user:
+        if not lock_user(self.db, user_id):
             return False
+        user = self.get_by_id(user_id)
+        assert user is not None  # The row is locked until this transaction ends.
         self.db.delete(user)
         self.db.commit()
         return True

@@ -11,6 +11,7 @@ from app.models.identifier import (
 )
 from app.models.door_event import DoorEvent, DoorEventType
 from app.models.http_hook import HttpHook, HookTrigger
+from app.models.jingle import Jingle
 
 __all__ = [
     "User",
@@ -20,6 +21,7 @@ __all__ = [
     "DoorEventType",
     "HttpHook",
     "HookTrigger",
+    "Jingle",
     "Identifier",
     "IdentifierType",
     "MifareCredential",

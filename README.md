@@ -53,6 +53,54 @@ Hook delivery runs alongside Telegram in the background. Each matching hook gets
 one attempt with five-second connect and read timeouts. Hook credentials in
 URLs, headers, or bodies are stored in the database and can be read by admins.
 
+## Door jingles
+
+Sign in with `ADMIN_PASSWORD` and check **Play jingles** next to each eligible
+door on the **Doors** page. The checkboxes save immediately. After a successful
+card or API open, the app picks one clip at random, at most once per user per day
+across all enabled doors. `JINGLE_TIMEZONE` controls when the limit resets and
+defaults to `UTC`. API opens with `on_behalf_of` use that exact username's clips
+and daily allowance. Physical buttons are silent.
+
+Use `X-API-Key` to manage clips for any user under `/api/users/{user_id}/jingles`.
+`GET` lists the slots and `POST` uploads a new clip, replacing the oldest when
+all three slots are full. Append `/{slot}` for `GET` (WAV playback), `PUT`
+(replace or fill that slot), and `DELETE`. Send the file as the request body.
+The decoder accepts audio-only WAV, MP3, and Ogg files up to 10 MB (10,000,000
+bytes). It keeps the first 10 seconds and fades the end of the resulting clip.
+
+```sh
+curl -X POST -H "X-API-Key: $USBUTLER_API_KEY" -H 'Content-Type: audio/mpeg' \
+    --data-binary @jingle.mp3 http://localhost:8000/api/users/42/jingles
+```
+
+### Raspberry Pi audio
+
+Set the onboard headphone jack as the Pi's system default. The default backend,
+`alsa`, plays through the ALSA `default` device. The privileged Compose service
+can access the Pi's audio devices. If the host defines its default in
+`/etc/asound.conf`, bind-mount that configuration into the app container at
+`/etc/asound.conf:ro` so ALSA resolves the same default.
+
+If the host uses PipeWire, set `JINGLE_AUDIO_BACKEND=pipewire` in `.env` and
+make the host audio session available in a Compose override. Replace
+`/run/user/1000` with the running PipeWire session's socket directory. The
+player follows the default sink selected on the host.
+
+```yaml
+services:
+  usbutler:
+    environment:
+      PIPEWIRE_RUNTIME_DIR: /run/host-audio
+    volumes:
+      - type: bind
+        source: /run/user/1000
+        target: /run/host-audio
+        read_only: true
+        bind:
+          create_host_path: false
+```
+
 ## supported cards
 - mifare
 - emv (bank, apple pay)

@@ -19,6 +19,7 @@ from app.utils.hook_templates import HookEvent
 if TYPE_CHECKING:
     from app.dependencies import Services
     from app.services.http_hook_service import HttpHookDispatcher
+    from app.services.jingle_player import JinglePlayer
 
 logger = logging.getLogger(__name__)
 _executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="door_")
@@ -36,6 +37,7 @@ class DoorSnapshot:
     gpio_pin: int
     gpio_active_low: bool
     open_hold_time: float
+    jingle_enabled: bool = False
 
     @classmethod
     def from_model(cls, door: Door) -> "DoorSnapshot":
@@ -48,6 +50,7 @@ class DoorSnapshot:
             gpio_pin=door.gpio_pin,
             gpio_active_low=door.gpio_active_low,
             open_hold_time=door.open_hold_time,
+            jingle_enabled=bool(door.jingle_enabled),
         )
 
 
@@ -67,10 +70,12 @@ class DoorControlService:
         notification_service: NotificationService,
         session_factory: SessionFactory,
         hook_dispatcher: Optional["HttpHookDispatcher"] = None,
+        jingle_player: Optional["JinglePlayer"] = None,
     ):
         self.notification_service = notification_service
         self.session_factory = session_factory
         self._hook_dispatcher = hook_dispatcher
+        self._jingle_player = jingle_player
         self._gpio_available = self._check_gpio()
 
         self._monitor_thread: Optional[threading.Thread] = None
@@ -351,6 +356,19 @@ class DoorControlService:
         )
         if success:
             self._queue_hooks(door, event_type, username, user_id, on_behalf_of)
+            if (
+                self._jingle_player
+                and door.jingle_enabled
+                and event_type in (DoorEventType.API, DoorEventType.CARD)
+            ):
+                jingle_username = on_behalf_of
+                if (
+                    not jingle_username
+                    and user_id is None
+                    and event_type is DoorEventType.CARD
+                ):
+                    jingle_username = username
+                self._jingle_player.queue(user_id, jingle_username)
         return success
 
     def _control_gpio(self, door: DoorSnapshot) -> bool:

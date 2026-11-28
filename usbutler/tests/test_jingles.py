@@ -1,0 +1,211 @@
+"""Jingle management, decoding, and eligibility through the door entry points."""
+
+import io
+import shutil
+import socketserver
+import struct
+import wave
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date
+from threading import Thread
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+
+import app.dependencies as dependencies
+from app.database import Base
+from app.jingle_audio import MAX_UPLOAD_BYTES, SAMPLE_RATE
+from app.jingle_decoder import DecodeRequest
+from app.models.door import Door
+from app.models.door_event import DoorEvent, DoorEventType
+from app.models.user import User
+from app.routers import doors_router, jingles_router, ui_router, users_router
+from app.services import jingle_player
+from app.services.api_token_service import generate_token, hash_token
+from app.services.jingle_service import JingleService
+
+ADMIN = {"X-API-Key": "test_admin_pw"}
+
+
+@pytest.fixture
+def system(tmp_path, monkeypatch):
+    engine = create_engine(f"sqlite:///{tmp_path / 'jingles.db'}")
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(bind=engine)
+    monkeypatch.setattr(dependencies, "SessionLocal", sessions)
+    monkeypatch.setattr(dependencies.ServiceRegistry, "_instance", None)
+    token = generate_token()
+    with sessions.begin() as db:
+        db.add_all(
+            [
+                User(id=1, username="alice", api_token_hash=hash_token(token)),
+                User(id=2, username="bob"),
+                Door(id=1, name="Main", gpio_pin=17),
+                Door(id=2, name="Side", gpio_pin=18),
+                Door(id=3, name="Gate", gpio_pin=19),
+            ]
+        )
+
+    app = FastAPI()
+    for router in (doors_router, jingles_router, users_router):
+        app.include_router(router, prefix="/api")
+    app.include_router(ui_router)
+    with TestClient(app) as client:
+        yield client, sessions, {"X-API-Key": token}
+    engine.dispose()
+
+
+@pytest.fixture
+def decoder(tmp_path, monkeypatch):
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("requires FFmpeg and FFprobe")
+    socket_path = str(tmp_path / "decoder.sock")
+    monkeypatch.setattr("app.routers.jingles.DECODER_SOCKET", socket_path)
+    with socketserver.UnixStreamServer(socket_path, DecodeRequest) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def source_wav(frames: int, amplitude: int = 12_000) -> bytes:
+    output = io.BytesIO()
+    with wave.open(output, "wb") as clip:
+        clip.setparams((1, 2, SAMPLE_RATE, 0, "NONE", "not compressed"))
+        clip.writeframes(struct.pack("<h", amplitude) * frames)
+    return output.getvalue()
+
+
+def test_cross_user_upload_trim_fade_and_replace(system, decoder):
+    client, _, alice = system
+    url = "/api/users/2/jingles"
+    short = source_wav(4800)
+
+    assert client.post(url, content=short).status_code == 401
+    assert client.get(url, headers=alice).json() == []
+    for slot in (1, 2, 3):
+        response = client.post(url, content=short, headers=alice)
+        assert response.status_code == 201 and response.json()["slot"] == slot
+
+    previous = client.get(f"{url}/1", headers=alice).content
+    assert client.post(url, content=b"not audio", headers=alice).status_code == 415
+    assert (
+        client.put(f"{url}/1", content=b"not audio", headers=alice).status_code == 415
+    )
+    assert client.get(f"{url}/1", headers=alice).content == previous
+
+    exact_cap = source_wav((MAX_UPLOAD_BYTES - 44) // 2)
+    assert len(exact_cap) == MAX_UPLOAD_BYTES
+    assert client.post(url, content=exact_cap + b"x", headers=alice).status_code == 413
+    assert (
+        client.post(url, content=iter((exact_cap, b"x")), headers=alice).status_code
+        == 413
+    )
+    response = client.post(url, content=exact_cap, headers=alice)
+    assert response.status_code == 201
+    assert response.json()["slot"] == 1 and response.json()["duration_seconds"] == 10
+    assert [item["slot"] for item in client.get(url, headers=alice).json()] == [1, 2, 3]
+
+    response = client.get(f"{url}/1", headers=alice)
+    assert response.headers["content-type"] == "audio/wav"
+    with wave.open(io.BytesIO(response.content)) as clip:
+        assert clip.getnframes() == 10 * SAMPLE_RATE
+        clip.setpos(int(9.6 * SAMPLE_RATE))
+        before = int.from_bytes(clip.readframes(1), "little", signed=True)
+        clip.setpos(int(9.9 * SAMPLE_RATE))
+        after = int.from_bytes(clip.readframes(1), "little", signed=True)
+        clip.setpos(clip.getnframes() - 1)
+        assert before > after > 0 and clip.readframes(1) == b"\0\0"
+
+    response = client.put(f"{url}/2", content=short, headers=alice)
+    assert response.status_code == 200 and response.json()["duration_seconds"] == 0.1
+    assert client.delete(f"{url}/3", headers=alice).status_code == 204
+    assert client.get(f"{url}/3", headers=alice).status_code == 404
+    assert client.delete("/api/users/2", headers=ADMIN).status_code == 204
+    assert client.get(f"{url}/2", headers=alice).status_code == 404
+
+
+def test_door_selection_and_delegated_opening_limit(system, monkeypatch):
+    client, sessions, alice = system
+    with sessions() as db:
+        jingles = JingleService(db)
+        jingles.save(1, None, b"alice", 1)
+        jingles.save(2, None, b"bob", 1)
+
+    control = dependencies.get_registry().door_control_service
+    control._gpio_available = False
+    monkeypatch.setattr(control, "_simulate_gpio", lambda door: door.id != 3)
+    monkeypatch.setattr(control, "_queue_hooks", lambda *args: None)
+    monkeypatch.setattr(control, "_persist_event_async", lambda *args: None)
+    played = []
+    monkeypatch.setattr(jingle_player, "play_wav", played.append)
+    monkeypatch.setattr(
+        control._jingle_player._executor, "submit", lambda fn, *args: fn(*args)
+    )
+
+    def open_api(door, headers=alice, **body):
+        return client.post(
+            f"/api/doors/{door}/open", json=body, headers=headers
+        ).json()["success"]
+
+    assert open_api(1)
+    assert played == []
+    assert (
+        client.put(
+            "/api/doors/1/jingles", json={"enabled": True}, headers=alice
+        ).status_code
+        == 403
+    )
+    for door in (1, 2, 3):
+        assert client.put(
+            f"/api/doors/{door}/jingles", json={"enabled": True}, headers=ADMIN
+        ).json()["jingle_enabled"]
+    client.cookies.set("api_key", ADMIN["X-API-Key"])
+    assert 'aria-label="Play jingles at Main"' in client.get("/doors").text
+
+    assert not open_api(3)
+    assert open_api(1, ADMIN)
+    assert open_api(1, on_behalf_of="unknown")
+    assert played == []
+    assert open_api(1, on_behalf_of="bob")
+    assert open_api(2, on_behalf_of="bob")
+    assert played == [b"bob"]
+
+    with sessions() as db:
+        main = db.get(Door, 1)
+        control._doors[main.gpio_pin] = main
+        control._handle_button_edge(main.gpio_pin)
+        assert played == [b"bob"]
+        assert control.open_door_blocking(main, "alice", DoorEventType.CARD, 1)
+        audit = db.scalars(
+            select(DoorEvent).where(DoorEvent.on_behalf_of == "bob")
+        ).first()
+        assert audit.user_id == 1 and audit.username == "alice"
+    assert played == [b"bob", b"alice"]
+
+
+def test_concurrent_daily_claims_persist_and_reset(system):
+    _, sessions, _ = system
+    with sessions() as db:
+        JingleService(db).save(1, None, b"clip", 1)
+
+    day = date(2026, 8, 1)
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        results = list(
+            executor.map(
+                lambda _: jingle_player.JinglePlayer(sessions)._claim_clip(
+                    1, None, day
+                ),
+                range(8),
+            )
+        )
+    assert results.count(b"clip") == 1
+    player = jingle_player.JinglePlayer(sessions)
+    assert player._claim_clip(1, None, day) is None
+    assert player._claim_clip(1, None, date(2026, 8, 2)) == b"clip"

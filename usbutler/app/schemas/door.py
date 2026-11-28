@@ -28,6 +28,11 @@ class DoorResponse(BaseModel):
     gpio_pin: int
     gpio_active_low: bool
     open_hold_time: float
+    jingle_enabled: bool
+
+
+class DoorJingleUpdate(BaseModel):
+    enabled: bool
 
 
 class DoorOpenRequest(BaseModel):

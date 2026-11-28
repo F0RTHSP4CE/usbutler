@@ -47,6 +47,7 @@
             <th>Name</th>
             <th>GPIO</th>
             <th>Hold</th>
+            <th>Play jingles</th>
             <th>Actions</th>
         </tr>
         {% for door in doors %}
@@ -56,6 +57,11 @@
             <td>{{ door.gpio_pin }}{% if door.gpio_active_low %} (low){% endif %}</td>
             <td>{{ door.open_hold_time }}s</td>
             <td>
+                <input type="checkbox" aria-label="Play jingles at {{ door.name }}"
+                    {% if door.jingle_enabled %}checked{% endif %} {% if not auth_enabled %}disabled{% endif %}
+                    onchange="doorController.setJingles({{ door.id }}, this)">
+            </td>
+            <td>
                 <button onclick="doorController.open({{ door.id }})">[OPEN]</button>
                 <button
                     onclick="doorController.edit({{ door.id }}, '{{ door.name }}', {{ door.gpio_pin }}, {{ door.gpio_active_low | lower }}, {{ door.open_hold_time }})">[edit]</button>
@@ -64,7 +70,7 @@
         </tr>
         {% else %}
         <tr>
-            <td colspan="5">No doors</td>
+            <td colspan="6">No doors</td>
         </tr>
         {% endfor %}
     </table>
@@ -191,6 +197,20 @@
 
         cancelEdit() {
             this.clearForm();
+        },
+
+        async setJingles(id, checkbox) {
+            const enabled = checkbox.checked;
+            checkbox.disabled = true;
+            try {
+                await api('PUT', `/doors/${id}/jingles`, { enabled });
+                showAlert('Jingle setting saved');
+            } catch (e) {
+                checkbox.checked = !enabled;
+                showAlert(e.message, 'danger');
+            } finally {
+                checkbox.disabled = false;
+            }
         },
 
         async open(id) {

@@ -1,6 +1,7 @@
 """User model."""
 
 import enum
+from datetime import date
 from typing import TYPE_CHECKING, List, Optional
 from sqlalchemy import Boolean, String, Enum, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -8,6 +9,7 @@ from app.database import Base
 
 if TYPE_CHECKING:
     from app.models.identifier import Identifier
+    from app.models.jingle import Jingle
 
 
 class UserStatus(str, enum.Enum):
@@ -32,6 +34,10 @@ class User(Base):
     mifare_rotation_enabled: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=false()
     )
+    last_jingle_day: Mapped[date | None] = mapped_column()
     identifiers: Mapped[List["Identifier"]] = relationship(
         "Identifier", back_populates="user", cascade="all, delete-orphan"
+    )
+    jingles: Mapped[list["Jingle"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
     )

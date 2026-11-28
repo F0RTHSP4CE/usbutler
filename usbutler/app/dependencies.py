@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Annotated, Generator, Optional
 
-from fastapi import Cookie, Depends, HTTPException, Request, status
+from fastapi import Cookie, Depends, HTTPException, Request, Response, status
 from fastapi.security import APIKeyHeader
 from sqlalchemy.orm import Session
 
@@ -148,6 +148,12 @@ CallerUser = ApiKeyAuth
 PosSecretAuth = Annotated[bool, Depends(verify_pos_secret)]
 
 
+def require_admin(caller: ApiKeyAuth, response: Response) -> None:
+    if caller is not None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Administrator access required")
+    response.headers["Cache-Control"] = "no-store"
+
+
 def verify_ui_session(
     api_key: Annotated[str | None, Cookie()] = None,
 ) -> bool:
@@ -220,11 +226,13 @@ class ServiceRegistry:
         if self._door_control is None:
             from app.services.door_control_service import DoorControlService
             from app.services.http_hook_service import HttpHookDispatcher
+            from app.services.jingle_player import JinglePlayer
 
             self._door_control = DoorControlService(
                 self.notification_service,
                 create_services_for_thread,
                 HttpHookDispatcher(SessionLocal),
+                JinglePlayer(SessionLocal),
             )
         return self._door_control
 
