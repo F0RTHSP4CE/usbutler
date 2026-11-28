@@ -24,3 +24,14 @@ class Jingle(Base):
     duration_seconds: Mapped[float] = mapped_column()
     wav: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
     user: Mapped["User"] = relationship(back_populates="jingles")
+
+
+class JingleSettings(Base):
+    __tablename__ = "jingle_settings"
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_jingle_settings_singleton"),
+        CheckConstraint("volume BETWEEN 0 AND 100", name="ck_jingle_settings_volume"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    volume: Mapped[int] = mapped_column(server_default="100")

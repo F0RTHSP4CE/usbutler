@@ -1,9 +1,9 @@
 """Store WAV jingles and manage a user's three upload slots."""
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app.models.jingle import Jingle
+from app.models.jingle import Jingle, JingleSettings
 from app.schemas.jingle import JingleResponse
 from app.services.user_service import lock_user
 from app.utils.time import utcnow
@@ -14,6 +14,13 @@ SLOTS = (1, 2, 3)
 class JingleService:
     def __init__(self, db: Session):
         self.db = db
+
+    def get_volume(self) -> int:
+        return self.db.execute(select(JingleSettings.volume)).scalar_one()
+
+    def set_volume(self, volume: int) -> None:
+        self.db.execute(update(JingleSettings).values(volume=volume))
+        self.db.commit()
 
     def list_clips(self, user_id: int) -> list[Jingle]:
         return list(

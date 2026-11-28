@@ -8,6 +8,7 @@ from fastapi.templating import Jinja2Templates
 from app.config import settings
 from app.dependencies import ServicesDepUI, UiSessionAuth
 from app.jingle_audio import MAX_UPLOAD_BYTES
+from app.services.jingle_service import JingleService
 
 router = APIRouter(tags=["ui"])
 templates = Jinja2Templates(directory="app/templates")
@@ -113,6 +114,7 @@ async def doors_page(
             "last_event": s.door_control.get_last_door_event(),
             "history": history,
             "auth_enabled": bool(settings.ADMIN_PASSWORD),
+            "jingle_volume": JingleService(s.db).get_volume(),
         },
     )
     response.headers["Cache-Control"] = "no-store"

@@ -1,7 +1,9 @@
-"""Validate PCM WAV uploads and fade the original samples in place."""
+"""Validate PCM WAV files and adjust their sample levels."""
 
 import struct
+from collections.abc import Iterable
 from dataclasses import dataclass
+from itertools import repeat
 
 MAX_UPLOAD_BYTES = 10_000_000
 PCM_SUBFORMAT = bytes.fromhex("0100000000001000800000aa00389b71")
@@ -81,25 +83,37 @@ def parse_pcm_wav(wav: bytes | bytearray) -> PcmWave:
 
 def prepare_wav(upload: bytearray, *, fade: bool = True) -> tuple[bytes, float]:
     pcm = parse_pcm_wav(upload)
-    if not fade:
-        return bytes(upload), pcm.duration
+    if fade:
+        fade_frames = max(1, min(pcm.sample_rate // 2, pcm.frame_count // 2))
+        fade_start = pcm.data_end - fade_frames * pcm.frame_size
+        fade_steps = max(1, fade_frames - 1)
+        gains = (frame / fade_steps for frame in range(fade_frames - 1, -1, -1))
+        _scale_pcm_frames(upload, pcm, fade_start, gains)
+    return bytes(upload), pcm.duration
 
+
+def apply_volume(wav: bytes, pcm: PcmWave, volume: int) -> bytes:
+    if volume == 100:
+        return wav
+    adjusted = bytearray(wav)
+    _scale_pcm_frames(
+        adjusted, pcm, pcm.data_start, repeat(volume / 100, pcm.frame_count)
+    )
+    return bytes(adjusted)
+
+
+def _scale_pcm_frames(
+    wav: bytearray, pcm: PcmWave, start: int, gains: Iterable[float]
+) -> None:
     frame_size = pcm.frame_size
     sample_width = pcm.sample_width
-    fade_frames = max(1, min(pcm.sample_rate // 2, pcm.frame_count // 2))
-    fade_start = pcm.data_end - fade_frames * frame_size
-    fade_steps = max(1, fade_frames - 1)
     signed = sample_width != 1
     bias = 0 if signed else 128  # WAV stores 8-bit samples as unsigned PCM.
     padding_bits = sample_width * 8 - pcm.valid_bits
 
-    for frame in range(fade_frames):
-        gain = (fade_frames - 1 - frame) / fade_steps
-        frame_start = fade_start + frame * frame_size
+    for frame_start, gain in zip(range(start, pcm.data_end, frame_size), gains):
         for offset in range(frame_start, frame_start + frame_size, sample_width):
             end = offset + sample_width
-            sample = int.from_bytes(upload[offset:end], "little", signed=signed) - bias
-            faded = (round((sample >> padding_bits) * gain) << padding_bits) + bias
-            upload[offset:end] = faded.to_bytes(sample_width, "little", signed=signed)
-
-    return bytes(upload), pcm.duration
+            sample = int.from_bytes(wav[offset:end], "little", signed=signed) - bias
+            adjusted = (round((sample >> padding_bits) * gain) << padding_bits) + bias
+            wav[offset:end] = adjusted.to_bytes(sample_width, "little", signed=signed)

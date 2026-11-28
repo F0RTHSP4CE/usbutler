@@ -61,6 +61,8 @@ card or API open, the app picks one clip at random, at most once per user per da
 across all enabled doors. `JINGLE_TIMEZONE` controls when the limit resets and
 defaults to `UTC`. API opens with `on_behalf_of` use that exact username's clips
 and daily allowance. Physical buttons are silent.
+Set **Jingle volume** on the **Doors** page to control playback across all doors.
+The default is 100%. Set it to 0% to mute jingles without using anyone's daily play.
 Use **Reset all jingle cooldowns** on the **Doors** page to let everyone play
 another jingle on their next eligible door opening.
 

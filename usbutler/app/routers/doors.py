@@ -16,6 +16,8 @@ from app.schemas.door import (
     DoorUpdate,
     LastDoorEventResponse,
 )
+from app.schemas.jingle import JingleVolumeUpdate
+from app.services.jingle_service import JingleService
 
 router = APIRouter(prefix="/doors", tags=["doors"])
 
@@ -84,6 +86,15 @@ def create_door(door_data: DoorCreate, s: ServicesDep):
 )
 def reset_jingle_cooldowns(s: ServicesDep) -> None:
     s.users.reset_jingle_cooldowns()
+
+
+@router.put(
+    "/jingles/volume",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_admin)],
+)
+def set_jingle_volume(data: JingleVolumeUpdate, s: ServicesDep) -> None:
+    JingleService(s.db).set_volume(data.volume)
 
 
 @router.get("/{door_id}", response_model=DoorResponse)

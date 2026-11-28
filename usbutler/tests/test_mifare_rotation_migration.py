@@ -25,7 +25,7 @@ def test_fresh_database_migrates_to_data_rotation_schema(tmp_path, monkeypatch):
     inspector = inspect(engine)
     tables = set(inspector.get_table_names())
     assert {"mifare_credentials", "mifare_uuid_values"} <= tables
-    assert {"http_hooks", "jingles"} <= tables
+    assert {"http_hooks", "jingles", "jingle_settings"} <= tables
     assert "uid_reservations" not in tables
     assert "uid_rotation_attempts" not in tables
     assert "mifare_rotation_enabled" in {
@@ -53,7 +53,7 @@ def test_fresh_database_migrates_to_data_rotation_schema(tmp_path, monkeypatch):
             connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
-            == "0005_jingles"
+            == "0006_jingle_volume"
         )
 
 
@@ -138,4 +138,5 @@ def test_http_hooks_upgrade_preserves_versioned_database(tmp_path, monkeypatch):
         assert connection.scalar(text("SELECT name FROM doors WHERE id = 1")) == "Front"
         assert connection.scalar(text("SELECT jingle_enabled FROM doors WHERE id = 1")) == 0
         assert connection.scalar(text("SELECT event_type FROM door_events")) == "BUTTON"
+        assert connection.scalar(text("SELECT volume FROM jingle_settings")) == 100
     engine.dispose()

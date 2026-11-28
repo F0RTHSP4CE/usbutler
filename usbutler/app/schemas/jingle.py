@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class JingleResponse(BaseModel):
@@ -11,3 +11,7 @@ class JingleResponse(BaseModel):
     slot: int
     uploaded_at: datetime
     duration_seconds: float
+
+
+class JingleVolumeUpdate(BaseModel):
+    volume: int = Field(ge=0, le=100, strict=True)

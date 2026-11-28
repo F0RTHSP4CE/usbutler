@@ -19,6 +19,7 @@ from app.database import Base
 from app.jingle_audio import MAX_UPLOAD_BYTES
 from app.models.door import Door
 from app.models.door_event import DoorEvent, DoorEventType
+from app.models.jingle import JingleSettings
 from app.models.user import User
 from app.routers import doors_router, jingles_router, ui_router, users_router
 from app.services import jingle_player
@@ -44,6 +45,7 @@ def system(tmp_path, monkeypatch):
                 Door(id=1, name="Main", gpio_pin=17),
                 Door(id=2, name="Side", gpio_pin=18),
                 Door(id=3, name="Gate", gpio_pin=19),
+                JingleSettings(id=1),
             ]
         )
 
@@ -210,6 +212,43 @@ def test_pipewire_plays_uploaded_wav_at_its_original_rate_and_duration(monkeypat
     )
 
 
+@pytest.mark.parametrize("backend", ["alsa", "pipewire"])
+def test_jingle_volume_controls_playback_without_changing_the_clip(
+    system, monkeypatch, backend
+):
+    client, sessions, alice = system
+    url = "/api/doors/jingles/volume"
+    client.cookies.set("api_key", ADMIN["X-API-Key"])
+    assert ">100%</output>" in client.get("/doors").text
+    assert client.put(url, json={"volume": 25}, headers=alice).status_code == 403
+    assert client.put(url, json={"volume": 101}, headers=ADMIN).status_code == 422
+
+    wav = source_wav(4_800, samples=(12_000, -8_000))
+    with sessions() as db:
+        JingleService(db).save(2, None, wav, 0.1)
+
+    monkeypatch.setattr(settings, "JINGLE_AUDIO_BACKEND", backend)
+    run = Mock()
+    monkeypatch.setattr(jingle_player.subprocess, "run", run)
+    player = jingle_player.JinglePlayer(sessions)
+    monkeypatch.setattr(player._executor, "submit", lambda fn, *args: fn(*args))
+
+    assert client.put(url, json={"volume": 0}, headers=ADMIN).status_code == 204
+    player.queue(2, None)
+    run.assert_not_called()
+
+    assert client.put(url, json={"volume": 25}, headers=ADMIN).status_code == 204
+    assert ">25%</output>" in client.get("/doors").text
+    player.queue(2, None)
+    run.assert_called_once()
+    audio = run.call_args.kwargs["input"]
+    if backend == "alsa":
+        assert audio[:44] == wav[:44]
+        audio = audio[44:]
+    assert audio == struct.pack("<hh", 3_000, -2_000) * 4_800
+    assert client.get("/api/users/2/jingles/1", headers=alice).content == wav
+
+
 def test_door_selection_and_delegated_opening_limit(system, monkeypatch):
     client, sessions, alice = system
     with sessions() as db:
@@ -223,7 +262,9 @@ def test_door_selection_and_delegated_opening_limit(system, monkeypatch):
     monkeypatch.setattr(control, "_queue_hooks", lambda *args: None)
     monkeypatch.setattr(control, "_persist_event_async", lambda *args: None)
     played = []
-    monkeypatch.setattr(jingle_player, "play_wav", played.append)
+    monkeypatch.setattr(
+        jingle_player, "play_wav", lambda wav, *, volume: played.append(wav)
+    )
     monkeypatch.setattr(
         control._jingle_player._executor, "submit", lambda fn, *args: fn(*args)
     )

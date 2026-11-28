@@ -13,9 +13,10 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.jingle_audio import parse_pcm_wav
+from app.jingle_audio import apply_volume, parse_pcm_wav
 from app.models.jingle import Jingle
 from app.models.user import User
+from app.services.jingle_service import JingleService
 
 logger = logging.getLogger(__name__)
 
@@ -47,9 +48,13 @@ class JinglePlayer:
         self, user_id: int | None, username: str | None, day: date
     ) -> None:
         try:
+            with self._session_factory() as db:
+                volume = JingleService(db).get_volume()
+            if volume == 0:
+                return
             wav = self._claim_clip(user_id, username, day)
             if wav is not None:
-                play_wav(wav)
+                play_wav(wav, volume=volume)
         except Exception:
             logger.exception("Jingle playback failed")
         finally:
@@ -81,8 +86,9 @@ class JinglePlayer:
             return clip.wav
 
 
-def play_wav(wav: bytes) -> None:
+def play_wav(wav: bytes, *, volume: int = 100) -> None:
     pcm = parse_pcm_wav(wav)
+    wav = apply_volume(wav, pcm, volume)
     if settings.JINGLE_AUDIO_BACKEND == "pipewire":
         command = [
             "pw-play",
