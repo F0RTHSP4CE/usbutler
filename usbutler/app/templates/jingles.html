@@ -1,8 +1,24 @@
 {% extends "base.html" %}
-{% block title %}Jingles for {{ user.username }} - USButler{% endblock %}
+{% block title %}Jingles{% if user %} for {{ user.username }}{% endif %} - USButler{% endblock %}
 
 {% block content %}
-<h2>Jingles for {{ user.username }}</h2>
+<main>
+<h2>Jingles{% if user %} for {{ user.username }}{% endif %}</h2>
+{% if users %}
+<form class="form-row" method="get" action="{{ url_for('jingles_page').path }}">
+    <label for="jingle-user">User</label>
+    <select id="jingle-user" name="user_id" required>
+        <option value=""{% if not user %} selected{% endif %} disabled>Select a user</option>
+        {% for candidate in users %}
+        <option value="{{ candidate.id }}"{% if user and candidate.id == user.id %} selected{% endif %}>{{ candidate.username }}</option>
+        {% endfor %}
+    </select>
+    <button type="submit">Manage jingles</button>
+</form>
+{% else %}
+<p>No users yet.</p>
+{% endif %}
+{% if user %}
 <form id="jingle-form" data-user-id="{{ user.id }}" data-upload-limit="{{ max_upload_bytes }}">
     <fieldset id="jingle-controls" disabled style="border: 0; margin: 0; padding: 0">
         <section class="section">
@@ -37,9 +53,12 @@
         </section>
     </fieldset>
 </form>
+{% endif %}
+</main>
 {% endblock %}
 
 {% block scripts %}
+{% if user %}
 <script>
     const jingleForm = document.getElementById('jingle-form');
     const jingleEndpoint = `/users/${jingleForm.dataset.userId}/jingles`;
@@ -178,4 +197,5 @@
         return '';
     });
 </script>
+{% endif %}
 {% endblock %}

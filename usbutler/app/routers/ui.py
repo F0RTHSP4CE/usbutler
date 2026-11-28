@@ -121,24 +121,34 @@ async def doors_page(
     return response
 
 
-@router.get("/users/{user_id}/jingles", response_class=HTMLResponse)
-def user_jingles_page(request: Request, user_id: int, s: ServicesDepUI):
+@router.get("/jingles", response_class=HTMLResponse)
+def jingles_page(request: Request, s: ServicesDepUI, user_id: int | None = None):
     if not settings.ADMIN_PASSWORD:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "Set ADMIN_PASSWORD to manage jingles",
         )
-    user = s.users.get_by_id(user_id)
-    if user is None:
+    users = sorted(s.users.get_all(limit=None), key=lambda user: user.username.casefold())
+    user = next((user for user in users if user.id == user_id), None)
+    if user_id is not None and user is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
     return templates.TemplateResponse(
         request,
         "jingles.html",
         {
             "auth_enabled": True,
+            "users": users,
             "user": user,
             "max_upload_bytes": MAX_UPLOAD_BYTES,
         },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.get("/users/{user_id}/jingles", include_in_schema=False)
+def user_jingles_page(request: Request, user_id: int, _auth: UiSessionAuth):
+    return RedirectResponse(
+        f"{request.url_for('jingles_page').path}?user_id={user_id}",
         headers={"Cache-Control": "no-store"},
     )
 

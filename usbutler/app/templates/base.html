@@ -99,6 +99,7 @@
         <a href="/">[Users]</a>
         <a href="/doors">[Doors]</a>
         {% if auth_enabled %}
+        <a href="{{ url_for('jingles_page').path }}">[Jingles]</a>
         <a href="/hooks">[HTTP Hooks]</a>
         <a href="/logout" style="float: right;">[Logout]</a>
         {% endif %}

@@ -71,16 +71,30 @@ def source_wav(
 
 def test_jingle_management_page_requires_admin_session(system, monkeypatch):
     client, _, alice = system
-    page_url = "/users/2/jingles"
-    response = client.get(page_url, headers=alice, follow_redirects=False)
-    assert response.status_code == 302 and response.headers["location"] == "/login"
+    page_url = "/jingles"
+    user_url = f"{page_url}?user_id=2"
+    old_url = "/users/2/jingles"
+    for url in (page_url, user_url, old_url):
+        response = client.get(url, headers=alice, follow_redirects=False)
+        assert response.status_code == 302 and response.headers["location"] == "/login"
 
     client.cookies.set("api_key", ADMIN["X-API-Key"])
-    assert f'href="{page_url}"' in client.get("/").text
+    users_page = client.get("/").text
+    assert f'href="{page_url}"' in users_page
+    assert f'href="{old_url}"' not in users_page
     response = client.get(page_url)
     assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
-    assert "Jingles for bob" in response.text and 'data-upload-limit="10000000"' in response.text
-    assert client.get("/users/999/jingles").status_code == 404
+    assert '<option value="1">alice</option>' in response.text
+    assert '<option value="2">bob</option>' in response.text
+    assert 'id="jingle-form"' not in response.text
+
+    response = client.get(user_url)
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    assert '<option value="2" selected>bob</option>' in response.text
+    assert 'data-user-id="2" data-upload-limit="10000000"' in response.text
+    assert "Jingles for bob" in response.text
+    assert client.get(f"{page_url}?user_id=999").status_code == 404
+    assert client.get(old_url, follow_redirects=False).headers["location"] == user_url
 
     monkeypatch.setattr(settings, "ADMIN_PASSWORD", "")
     assert f'href="{page_url}"' not in client.get("/").text

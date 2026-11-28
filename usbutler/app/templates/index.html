@@ -165,11 +165,7 @@
                                 <button type="submit">save</button>
                             </form>
                         </td>
-                        <td class="user-actions">
-                            {% if auth_enabled %}
-                            <a href="{{ url_for('user_jingles_page', user_id=user.id).path }}"
-                               aria-label="Manage jingles for {{ user.username }}">Jingles</a>
-                            {% endif %}
+                        <td>
                             <button type="button" data-action="delete-user" aria-label="Delete {{ user.username }}">[delete]</button>
                         </td>
                     </tr>

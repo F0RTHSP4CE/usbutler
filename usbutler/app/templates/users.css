@@ -128,12 +128,6 @@
     width: 8.5rem;
 }
 
-.user-actions a {
-    display: block;
-    width: fit-content;
-    margin-bottom: 0.2rem;
-}
-
 .token-indicator {
     color: #087a16;
     font-weight: bold;
