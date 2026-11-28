@@ -4,9 +4,12 @@
     const users = [...userList.children];
     const search = byId('user-search');
     const statusFilter = byId('user-status');
+    const filterForm = byId('user-filters');
+    const clearFilters = byId('clear-user-filters');
+    const tableScroll = byId('users-table-scroll');
+    const tableHint = byId('users-table-hint');
     const searchKey = 'usbutler.users.search';
     const statusKey = 'usbutler.users.status';
-    let managedUser;
 
     function filterUsers() {
         const query = search.value.trim().toLowerCase();
@@ -24,20 +27,8 @@
             : `${count} of ${users.length} users`;
         const empty = byId('user-empty');
         empty.hidden = count > 0;
-        empty.textContent = users.length ? 'No users match these filters.' : 'No users yet.';
-    }
-
-    function setManagedUser(user) {
-        for (const entry of [managedUser, user]) {
-            if (!entry) continue;
-            const button = entry.querySelector('[data-action="manage"]');
-            const expanded = entry === user;
-            button.setAttribute('aria-expanded', String(expanded));
-            button.setAttribute('aria-label', `${expanded ? 'Close settings for' : 'Manage'} ${entry.dataset.username}`);
-            button.textContent = expanded ? 'Close' : 'Manage';
-            byId(button.getAttribute('aria-controls')).hidden = !expanded;
-        }
-        managedUser = user;
+        empty.cells[0].textContent = users.length ? 'No users match these filters.' : 'No users yet.';
+        clearFilters.hidden = !search.value && !statusFilter.value;
     }
 
     function setUserAnchor(userId) {
@@ -63,62 +54,61 @@
         sessionStorage.setItem(statusKey, statusFilter.value);
         filterUsers();
     });
+    filterForm.addEventListener('submit', event => event.preventDefault());
+    filterForm.addEventListener('reset', event => {
+        event.preventDefault();
+        search.value = '';
+        statusFilter.value = '';
+        sessionStorage.removeItem(searchKey);
+        sessionStorage.removeItem(statusKey);
+        filterUsers();
+        search.focus();
+    });
     filterUsers();
-    setManagedUser(users.find(user => `#${user.id}` === location.hash));
 
-    async function runAction(button, action, onError = error => showAlert(error.message, 'danger')) {
-        button.disabled = true;
+    const tableResize = new ResizeObserver(() => {
+        const hasHiddenColumns = tableScroll.scrollWidth > tableScroll.clientWidth;
+        tableHint.hidden = !hasHiddenColumns;
+        if (hasHiddenColumns) tableScroll.setAttribute('aria-describedby', tableHint.id);
+        else tableScroll.removeAttribute('aria-describedby');
+    });
+    tableResize.observe(tableScroll);
+    tableResize.observe(tableScroll.querySelector('table'));
+
+    async function runAction(control, action, onError = error => showAlert(error.message, 'danger')) {
+        control.disabled = true;
         try {
             await action();
         } catch (error) {
             onError(error);
         } finally {
-            button.disabled = false;
+            control.disabled = false;
         }
     }
 
-    function submitAction(form, action, onError) {
+    function submitAction(form, action) {
         form.addEventListener('submit', event => {
             event.preventDefault();
             const button = form.querySelector('button[type="submit"]');
-            if (!button.disabled) runAction(button, () => action(form), onError);
+            if (!button.disabled) runAction(button, () => action(form));
         });
     }
 
-    const addUserDialog = byId('add-user-dialog');
-    const addUserForm = byId('add-user-form');
-    const addUserError = byId('add-user-error');
-    byId('add-user').addEventListener('click', () => {
-        addUserForm.reset();
-        addUserError.hidden = true;
-        addUserDialog.showModal();
-    });
-    byId('cancel-add-user').addEventListener('click', () => addUserDialog.close());
-    submitAction(addUserForm, async form => {
-        addUserError.hidden = true;
+    submitAction(byId('add-user-form'), async form => {
         const user = await api('POST', '/users', { username: form.elements.username.value.trim() });
         showNewUser(user.id);
-    }, error => {
-        addUserError.textContent = error.message;
-        addUserError.hidden = false;
-    });
-
-    const bulkRotation = byId('bulk-rotation');
-    bulkRotation.addEventListener('click', () => {
-        const enabled = bulkRotation.dataset.enabled === 'true';
-        if (!confirm(`${enabled ? 'Enable' : 'Disable'} MIFARE rotation for all users?`)) return;
-        runAction(bulkRotation, async () => {
-            await api('PATCH', '/users/mifare-rotation/all', { enabled });
-            location.reload();
-        });
     });
 
     function updateTokenDisplay(user, token) {
         const hasToken = Boolean(token);
         user.querySelector('[data-token-value]').value = token || '';
         user.querySelector('[data-token-reveal]').hidden = !hasToken;
-        user.querySelector('[data-token-status]').textContent = hasToken ? 'API token active' : 'No API token';
-        user.querySelector('[data-action="generate-token"]').textContent = hasToken ? 'Regenerate token' : 'Generate token';
+        const status = user.querySelector('[data-token-status]');
+        status.textContent = hasToken ? '✓' : 'none';
+        status.classList.toggle('token-indicator', hasToken);
+        status.title = hasToken ? 'API token active' : '';
+        status.setAttribute('aria-label', hasToken ? 'API token active' : 'No API token');
+        user.querySelector('[data-action="generate-token"]').textContent = hasToken ? 'regen' : 'generate';
         user.querySelector('[data-action="revoke-token"]').hidden = !hasToken;
     }
 
@@ -135,11 +125,6 @@
     }
 
     const userActions = {
-        manage(user) {
-            const next = managedUser === user ? undefined : user;
-            setManagedUser(next);
-            setUserAnchor(next?.dataset.userId);
-        },
         'delete-card'(user, button) {
             if (!confirm('Remove this card?')) return;
             runAction(button, async () => {
@@ -180,21 +165,36 @@
 
     userList.addEventListener('click', event => {
         const button = event.target.closest('button[data-action]');
-        if (button) userActions[button.dataset.action](button.closest('.user-item'), button);
+        if (button) userActions[button.dataset.action](button.closest('tr'), button);
     });
 
     for (const user of users) {
         const endpoint = `/users/${user.dataset.userId}`;
-        submitAction(user.querySelector('.account-form'), async form => {
-            const { username, status, mifare_rotation_enabled: rotation } = form.elements;
-            const changes = {};
-            if (username.value.trim() !== username.defaultValue) changes.username = username.value.trim();
-            if (!status.selectedOptions[0].defaultSelected) changes.status = status.value;
-            if (rotation.checked !== rotation.defaultChecked) changes.mifare_rotation_enabled = rotation.checked;
-            if (!Object.keys(changes).length) return;
-            await api('PATCH', endpoint, changes);
+        submitAction(user.querySelector('.username-form'), async form => {
+            const username = form.elements.username.value.trim();
+            if (username === user.dataset.username) return;
+            await api('PATCH', endpoint, { username });
             location.reload();
         });
+        const status = user.querySelector('[name="status"]');
+        status.addEventListener('change', () => runAction(status, async () => {
+            const result = await api('PATCH', endpoint, { status: status.value });
+            user.dataset.status = result.status;
+            user.classList.toggle('user-inactive', result.status === 'inactive');
+            filterUsers();
+        }, error => {
+            status.value = user.dataset.status;
+            showAlert(error.message, 'danger');
+        }));
+        const rotation = user.querySelector('[name="mifare_rotation_enabled"]');
+        rotation.addEventListener('change', () => runAction(rotation, async () => {
+            const result = await api('PATCH', endpoint, { mifare_rotation_enabled: rotation.checked });
+            rotation.defaultChecked = result.mifare_rotation_enabled;
+            user.querySelector('[data-rotation-status]').textContent = rotation.defaultChecked ? 'enabled' : 'disabled';
+        }, error => {
+            rotation.checked = rotation.defaultChecked;
+            showAlert(error.message, 'danger');
+        }));
         submitAction(user.querySelector('.sources-form'), async form => {
             const allowed_sources = form.elements.sources.value.split(',').map(source => source.trim()).filter(Boolean);
             await api('PATCH', endpoint, { allowed_sources });
@@ -230,7 +230,6 @@
         scanActions.hidden = !hasCard || Boolean(scan.user_id);
         assignScanForm.reset();
         createScanForm.reset();
-        byId('create-from-scan').open = false;
     }
 
     function assignCard(scan, userId) {

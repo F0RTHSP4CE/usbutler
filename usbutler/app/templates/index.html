@@ -6,225 +6,182 @@
 {% macro mask_id(value) %}{{ value[:2] }}..{{ value[-2:] }}{% endmacro %}
 {% macro format_utc(value) %}{% if value %}{{ value.strftime('%Y-%m-%d %H:%M') }} UTC{% else %}never{% endif %}{% endmacro %}
 {% macro user_picker(id, label) %}
-<label for="{{ id }}">{{ label }}
-    <select id="{{ id }}" name="user_id" required>
-        <option value="">Select a user</option>
-        {% for user in users %}<option value="{{ user.id }}">{{ user.username }}</option>{% endfor %}
-    </select>
-</label>
+<select id="{{ id }}" name="user_id" aria-label="{{ label }}" required>
+    <option value="">-- select user --</option>
+    {% for user in users %}<option value="{{ user.id }}">{{ user.username }}</option>{% endfor %}
+</select>
 {% endmacro %}
 
-{% block header %}
-<header class="panel-nav">
-    <a class="panel-brand" href="/">USButler</a>
-    <nav aria-label="Main navigation">
-        <a href="/" aria-current="page">Users</a>
-        <a href="/doors">Doors</a>
-        {% if auth_enabled %}
-        <a href="/hooks">HTTP Hooks</a>
-        <a class="panel-logout" href="/logout">Log out</a>
-        {% endif %}
-    </nav>
-</header>
-{% endblock %}
-
 {% block content %}
-<main class="users-panel">
-    <div class="panel-heading">
-        <h1>Users</h1>
-        <div class="panel-actions">
-            <a class="panel-button reader-link" href="#card-reader">Card reader</a>
-            <button class="button-primary" id="add-user" type="button">Add user</button>
-        </div>
+<main>
+    <div class="section card-tools">
+        <section class="card-tool" aria-labelledby="scan-heading">
+            <h2 id="scan-heading">Last Scanned Card</h2>
+            <div aria-live="polite">
+                <p id="scan-empty" {% if last_scan %}hidden{% endif %}>No card scanned yet.</p>
+                <p id="scan-details" {% if not last_scan %}hidden{% endif %}>
+                    <strong id="scan-id">{% if last_scan %}{{ last_scan.type.value }} {{ mask_id(last_scan.value) }}{% endif %}</strong>
+                    (<time id="scan-time">{% if last_scan %}{{ last_scan.scanned_at.strftime('%H:%M:%S') }}{% endif %}</time>)
+                    — <span id="scan-state">
+                        {% if last_scan_identifier and last_scan_identifier.user %}Assigned to {{ last_scan_identifier.user.username }}
+                        {% elif last_scan_identifier %}Registered, unassigned
+                        {% elif last_scan %}Unregistered card{% endif %}
+                    </span>
+                </p>
+                <button id="show-new-scan" type="button" hidden>Show newer scan</button>
+            </div>
+            <div id="scan-actions" class="user-toolbar" hidden>
+                <form id="assign-scan" class="inline-group" method="post">
+                    {{ user_picker('scan-user', 'Assign scanned card to') }}
+                    <button type="submit" {% if not users %}disabled{% endif %}>Assign card</button>
+                </form>
+                <form id="create-scan-user" class="inline-group" method="post">
+                    <input name="username" aria-label="Username for scanned card" placeholder="new username" required maxlength="100" autocomplete="off">
+                    <button type="submit">Create &amp; Assign</button>
+                </form>
+            </div>
+        </section>
+
+        <section class="card-tool" aria-labelledby="manual-card-heading">
+            <h2 id="manual-card-heading">Manual Card Add</h2>
+            <form id="manual-card" class="user-toolbar" method="post">
+                {{ user_picker('manual-user', 'Assign manual card to') }}
+                <select name="type" aria-label="Card type">
+                    <option value="UID">UID</option>
+                    <option value="PAN">PAN</option>
+                </select>
+                <input name="value" placeholder="Card ID" aria-label="Card ID" required maxlength="100" spellcheck="false" autocomplete="off">
+                <button type="submit" {% if not users %}disabled{% endif %}>Add card</button>
+            </form>
+        </section>
     </div>
-    <div class="panel-layout">
-        <section class="panel-card directory" aria-label="User directory">
-            <div class="directory-filters">
-                <label for="user-search">Search users
+
+    <section class="section" aria-labelledby="users-heading">
+        <div class="users-heading-row">
+            <h2 id="users-heading">Users</h2>
+            <span id="user-results" role="status">{{ users|length }} {{ 'user' if users|length == 1 else 'users' }}</span>
+        </div>
+        <div class="user-toolbar directory-toolbar">
+            <form id="add-user-form" class="inline-group" method="post">
+                <input name="username" placeholder="username" aria-label="New username" required maxlength="100" autocomplete="off">
+                <button type="submit">Add User</button>
+            </form>
+            <form id="user-filters" class="user-toolbar" role="search" aria-label="Filter users">
+                <label class="inline-group">Search users
                     <input type="search" id="user-search" placeholder="Name or user ID" autocomplete="off">
                 </label>
-                <label for="user-status">Status
+                <label class="inline-group">Status
                     <select id="user-status">
                         <option value="">All statuses</option>
                         <option value="active">Active</option>
                         <option value="inactive">Inactive</option>
                     </select>
                 </label>
-            </div>
-            <div class="directory-tools">
-                <p id="user-results" role="status">{{ users|length }} {{ 'user' if users|length == 1 else 'users' }}</p>
-                {% set all_rolling = rolling_all_enabled|default(false) %}
-                <button id="bulk-rotation" class="button-quiet" type="button"
-                        data-enabled="{{ 'false' if all_rolling else 'true' }}" {% if not users %}disabled{% endif %}>
-                    {{ 'Disable' if all_rolling else 'Enable' }} MIFARE rotation for all
-                </button>
-            </div>
-            <p id="user-empty" class="empty-state" {% if users %}hidden{% endif %}>No users yet.</p>
-            <ul class="user-list" id="user-list">
-                {% for user in users %}
-                <li class="user-item{% if user.status.value == 'inactive' %} user-inactive{% endif %}" id="user-{{ user.id }}"
-                    data-user-id="{{ user.id }}" data-username="{{ user.username }}" data-status="{{ user.status.value }}">
-                    <div class="user-row">
-                        <div class="user-identity">
-                            <h2>{{ user.username }}</h2>
-                            <p>#{{ user.id }} · {{ user.identifiers|length }} {{ 'card' if user.identifiers|length == 1 else 'cards' }}</p>
-                        </div>
-                        <span class="user-status">{{ user.status.value|capitalize }}</span>
-                        <div class="panel-actions user-actions">
+                <button id="clear-user-filters" type="reset" hidden>Clear filters</button>
+            </form>
+        </div>
+
+        <p id="users-table-hint" hidden>Scroll for more columns.</p>
+        <div class="users-table-scroll" id="users-table-scroll" role="region" aria-label="Users table" tabindex="0">
+            <table>
+                <thead>
+                    <tr>
+                        <th scope="col" class="user-id">ID</th>
+                        <th scope="col">Username</th>
+                        <th scope="col">Status</th>
+                        <th scope="col" class="wrap">MIFARE Rotation</th>
+                        <th scope="col">Identifiers</th>
+                        <th scope="col">API Token</th>
+                        <th scope="col">Allowed Sources</th>
+                        <th scope="col">Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="user-list">
+                    {% for user in users %}
+                    <tr id="user-{{ user.id }}"{% if user.status.value == 'inactive' %} class="user-inactive"{% endif %}
+                        data-user-id="{{ user.id }}" data-username="{{ user.username }}" data-status="{{ user.status.value }}">
+                        <td class="user-id">{{ user.id }}</td>
+                        <td>
+                            <form class="inline-group username-form" method="post">
+                                <input class="username-input" name="username" value="{{ user.username }}"
+                                       aria-label="Username for user {{ user.id }}" required maxlength="100">
+                                <button type="submit">save</button>
+                            </form>
+                        </td>
+                        <td>
+                            <select name="status" aria-label="Status for {{ user.username }}">
+                                <option value="active" {% if user.status.value == 'active' %}selected{% endif %}>active</option>
+                                <option value="inactive" {% if user.status.value == 'inactive' %}selected{% endif %}>inactive</option>
+                            </select>
+                        </td>
+                        <td>
+                            <label>
+                                <input type="checkbox" name="mifare_rotation_enabled" aria-label="MIFARE Rotation for {{ user.username }}"
+                                       {% if user.mifare_rotation_enabled %}checked{% endif %}>
+                                <span data-rotation-status>{{ 'enabled' if user.mifare_rotation_enabled else 'disabled' }}</span>
+                            </label>
+                        </td>
+                        <td class="wrap">
+                            {% for ident in user.identifiers %}
+                            <div class="ident-item{% if ident.mifare_enrolled %} mifare-enrolled{% elif ident.mifare_has_pending_uuid %} mifare-pending{% endif %}">
+                                {{ ident.type.value }}:{{ mask_id(ident.value) }}
+                                <button type="button" data-action="delete-card" data-card-id="{{ ident.id }}"
+                                        aria-label="Remove {{ ident.type.value }} {{ mask_id(ident.value) }}">[x]</button>
+                                {% if ident.type.value == 'UID' %}
+                                {% set credential = ident.mifare_credential %}
+                                <small class="ident-meta">
+                                    {% if ident.mifare_enrolled %}
+                                    enrolled · {{ ident.mifare_confirmed_uuid_count }} accepted UUID{% if ident.mifare_confirmed_uuid_count != 1 %}s{% endif %}
+                                    {% if credential.last_verified_rotation_at %} · rotated {{ format_utc(credential.last_verified_rotation_at) }}{% endif %}
+                                    {% if ident.mifare_has_pending_uuid %} · retry pending{% endif %}
+                                    {% elif ident.mifare_has_pending_uuid %}enrollment pending
+                                    {% else %}not enrolled{% endif %}
+                                    {% if credential and credential.last_write_attempt_at %} · write tried {{ format_utc(credential.last_write_attempt_at) }}{% endif %}
+                                    {% if credential and credential.last_write_error %} · {{ credential.last_write_error }}{% endif %}
+                                </small>
+                                {% endif %}
+                                <small class="ident-meta">Last used: {{ format_utc(ident.last_used_at) }}</small>
+                            </div>
+                            {% else %}—{% endfor %}
+                        </td>
+                        <td>
+                            <div class="inline-group">
+                                <span data-token-status {% if user.api_token_hash %}class="token-indicator" title="API token active"
+                                      aria-label="API token active"{% endif %}>{{ '✓' if user.api_token_hash else 'none' }}</span>
+                                <button type="button" data-action="generate-token">{{ 'regen' if user.api_token_hash else 'generate' }}</button>
+                                <button type="button" data-action="revoke-token" aria-label="Revoke token for {{ user.username }}"
+                                        {% if not user.api_token_hash %}hidden{% endif %}>[x]</button>
+                            </div>
+                            <div class="token-reveal" data-token-reveal hidden>
+                                <input type="text" readonly spellcheck="false" data-token-value aria-label="New API token for {{ user.username }}">
+                                <button type="button" data-action="copy-token">Copy token</button>
+                                <small>Shown once. Store it securely.</small>
+                            </div>
+                        </td>
+                        <td>
+                            <form class="inline-group sources-form" method="post">
+                                <input class="cidr-input" name="sources" value="{{ user.api_allowed_sources or '' }}"
+                                       aria-label="Allowed sources for {{ user.username }}" placeholder="e.g. 10.0.0.0/24" spellcheck="false">
+                                <button type="submit">save</button>
+                            </form>
+                        </td>
+                        <td class="user-actions">
                             {% if auth_enabled %}
-                            <a class="panel-button" href="{{ url_for('user_jingles_page', user_id=user.id).path }}"
+                            <a href="{{ url_for('user_jingles_page', user_id=user.id).path }}"
                                aria-label="Manage jingles for {{ user.username }}">Jingles</a>
                             {% endif %}
-                            <button type="button" data-action="manage" aria-expanded="false" aria-controls="manage-{{ user.id }}"
-                                    aria-label="Manage {{ user.username }}">Manage</button>
-                        </div>
-                    </div>
-                    <div class="user-details" id="manage-{{ user.id }}" hidden>
-                        <form class="account-form" method="post">
-                            <h3>Account</h3>
-                            <div class="account-fields">
-                                <label>Username
-                                    <input name="username" required maxlength="100" value="{{ user.username }}">
-                                </label>
-                                <label>Status
-                                    <select name="status">
-                                        <option value="active" {% if user.status.value == 'active' %}selected{% endif %}>Active</option>
-                                        <option value="inactive" {% if user.status.value == 'inactive' %}selected{% endif %}>Inactive</option>
-                                    </select>
-                                </label>
-                            </div>
-                            <div class="account-footer">
-                                <label class="checkbox-label">
-                                    <input type="checkbox" name="mifare_rotation_enabled" {% if user.mifare_rotation_enabled %}checked{% endif %}>
-                                    MIFARE Rotation
-                                </label>
-                                <button type="submit">Save account</button>
-                            </div>
-                        </form>
-                        <div class="user-detail-grid">
-                            <section>
-                                <h3>Cards</h3>
-                                {% if user.identifiers %}
-                                <ul class="credential-list">
-                                    {% for ident in user.identifiers %}
-                                    <li>
-                                        <div class="credential-heading">
-                                            <strong>{{ ident.type.value }} <code>{{ mask_id(ident.value) }}</code></strong>
-                                            <button class="button-quiet" type="button" data-action="delete-card" data-card-id="{{ ident.id }}"
-                                                    aria-label="Remove {{ ident.type.value }} {{ mask_id(ident.value) }}">Remove</button>
-                                        </div>
-                                        {% if ident.type.value == 'UID' %}
-                                        {% set credential = ident.mifare_credential %}
-                                        <small class="ident-meta{% if ident.mifare_enrolled %} mifare-enrolled{% elif ident.mifare_has_pending_uuid %} mifare-pending{% endif %}">
-                                            {% if ident.mifare_enrolled %}
-                                            enrolled · {{ ident.mifare_confirmed_uuid_count }} accepted UUID{% if ident.mifare_confirmed_uuid_count != 1 %}s{% endif %}
-                                            {% if credential.last_verified_rotation_at %} · rotated {{ format_utc(credential.last_verified_rotation_at) }}{% endif %}
-                                            {% if ident.mifare_has_pending_uuid %} · retry pending{% endif %}
-                                            {% elif ident.mifare_has_pending_uuid %}enrollment pending
-                                            {% else %}not enrolled{% endif %}
-                                        </small>
-                                        {% if credential and credential.last_write_attempt_at %}
-                                        <small class="ident-meta">Write tried: {{ format_utc(credential.last_write_attempt_at) }}</small>
-                                        {% endif %}
-                                        {% if credential and credential.last_write_error %}
-                                        <small class="ident-meta">Write error: {{ credential.last_write_error }}</small>
-                                        {% endif %}
-                                        {% endif %}
-                                        <small class="ident-meta">Last used: {{ format_utc(ident.last_used_at) }}</small>
-                                    </li>
-                                    {% endfor %}
-                                </ul>
-                                {% else %}
-                                <p class="muted">No cards assigned.</p>
-                                {% endif %}
-                            </section>
-                            <section>
-                                <h3>API access</h3>
-                                <p class="muted" data-token-status>{{ 'API token active' if user.api_token_hash else 'No API token' }}</p>
-                                <div class="panel-actions">
-                                    <button type="button" data-action="generate-token">{{ 'Regenerate token' if user.api_token_hash else 'Generate token' }}</button>
-                                    <button type="button" class="button-quiet" data-action="revoke-token" {% if not user.api_token_hash %}hidden{% endif %}>Revoke</button>
-                                </div>
-                                <div class="token-reveal" data-token-reveal hidden>
-                                    <label>New token<input type="text" readonly spellcheck="false" data-token-value></label>
-                                    <div class="panel-actions">
-                                        <button type="button" data-action="copy-token">Copy token</button>
-                                        <small>Shown once. Store it securely.</small>
-                                    </div>
-                                </div>
-                                <form class="sources-form" method="post">
-                                    <label>Allowed IP ranges
-                                        <input name="sources" value="{{ user.api_allowed_sources or '' }}" placeholder="10.0.0.0/24, 192.168.1.0/24" spellcheck="false">
-                                    </label>
-                                    <small class="muted">Comma-separated CIDRs. Leave blank to allow any source.</small>
-                                    <button type="submit">Save IP ranges</button>
-                                </form>
-                            </section>
-                        </div>
-                        <div class="user-detail-footer">
-                            <button class="button-danger" type="button" data-action="delete-user">Delete user</button>
-                        </div>
-                    </div>
-                </li>
-                {% endfor %}
-            </ul>
-        </section>
-
-        <aside class="panel-card reader-panel" id="card-reader" tabindex="-1" aria-labelledby="reader-heading">
-            <h2 id="reader-heading">Card reader</h2>
-            <div class="scan-card" aria-live="polite">
-                <p class="scan-label">Last scanned card</p>
-                <p id="scan-empty" {% if last_scan %}hidden{% endif %}>No card scanned yet.</p>
-                <div id="scan-details" {% if not last_scan %}hidden{% endif %}>
-                    <strong id="scan-id">{% if last_scan %}{{ last_scan.type.value }} {{ mask_id(last_scan.value) }}{% endif %}</strong>
-                    <time id="scan-time">{% if last_scan %}{{ last_scan.scanned_at.strftime('%H:%M:%S') }}{% endif %}</time>
-                    <p id="scan-state" class="muted">
-                        {% if last_scan_identifier and last_scan_identifier.user %}Assigned to {{ last_scan_identifier.user.username }}
-                        {% elif last_scan_identifier %}Registered, unassigned
-                        {% elif last_scan %}Unregistered card{% endif %}
-                    </p>
-                </div>
-                <button class="button-quiet" id="show-new-scan" type="button" hidden>Show newer scan</button>
-            </div>
-            <div id="scan-actions" hidden>
-                <form id="assign-scan" class="reader-form" method="post">
-                    {{ user_picker('scan-user', 'Assign scanned card to') }}
-                    <button type="submit" {% if not users %}disabled{% endif %}>Assign card</button>
-                </form>
-                <details id="create-from-scan" class="reader-details">
-                    <summary>Create a user for this card</summary>
-                    <form id="create-scan-user" class="reader-form" method="post">
-                        <label>Username<input name="username" aria-label="Username for scanned card" required maxlength="100" autocomplete="off"></label>
-                        <button type="submit">Create and assign</button>
-                    </form>
-                </details>
-            </div>
-            <details class="reader-details manual-card">
-                <summary>Add a card manually</summary>
-                <form id="manual-card" class="reader-form" method="post">
-                    {{ user_picker('manual-user', 'Assign to') }}
-                    <label>Card type
-                        <select name="type"><option value="UID">UID</option><option value="PAN">PAN</option></select>
-                    </label>
-                    <label>Card ID<input name="value" required maxlength="100" spellcheck="false" autocomplete="off"></label>
-                    <button type="submit" {% if not users %}disabled{% endif %}>Add card</button>
-                </form>
-            </details>
-        </aside>
-    </div>
-</main>
-
-<dialog id="add-user-dialog" aria-labelledby="add-user-title">
-    <form id="add-user-form" class="reader-form" method="dialog">
-        <h2 id="add-user-title">Add user</h2>
-        <label>Username<input name="username" required maxlength="100" autocomplete="off" autofocus></label>
-        <p class="form-error" id="add-user-error" role="alert" hidden></p>
-        <div class="panel-actions">
-            <button id="cancel-add-user" type="button">Cancel</button>
-            <button class="button-primary" type="submit">Create user</button>
+                            <button type="button" data-action="delete-user" aria-label="Delete {{ user.username }}">[delete]</button>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+                <tbody>
+                    <tr id="user-empty" {% if users %}hidden{% endif %}><td colspan="8">No users yet.</td></tr>
+                </tbody>
+            </table>
         </div>
-    </form>
-</dialog>
+    </section>
+</main>
 
 {% if last_scan and auth_enabled %}
 {% set owner = last_scan_identifier.user if last_scan_identifier else none %}

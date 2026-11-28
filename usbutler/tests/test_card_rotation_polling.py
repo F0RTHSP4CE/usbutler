@@ -314,20 +314,20 @@ def test_admin_ui_has_opt_in_checkbox_without_raw_uuid_history(db):
 
     html = templates.env.get_template("index.html").render(
         users=UserService(db).get_all(),
-        rolling_all_enabled=True,
         last_scan=None,
         last_scan_identifier=None,
         auth_enabled=False,
     )
+    rows = html.split('<tbody id="user-list">', 1)[1].split("</tbody>", 1)[0]
 
     assert "MIFARE Rotation" in html
-    assert "mifare_rotation_enabled" in html
-    assert "checked" in html
-    assert "Disable MIFARE rotation for all" in html
-    assert "/users/mifare-rotation/all" in html
-    assert "mifare-enrolled" in html
-    assert "enrolled · 1 accepted UUID" in html
-    assert "Last used: 2026-08-31 12:34 UTC" in html
+    assert 'name="mifare_rotation_enabled"' in rows
+    assert "checked" in rows
+    assert "bulk-rotation" not in html
+    assert "/users/mifare-rotation/all" not in html
+    assert "mifare-enrolled" in rows
+    assert "enrolled · 1 accepted UUID" in rows
+    assert "Last used: 2026-08-31 12:34 UTC" in rows
     assert prepared.target_uuid not in html
 
 
@@ -337,14 +337,13 @@ def test_admin_ui_marks_inactive_user_in_directory(db):
 
     html = templates.env.get_template("index.html").render(
         users=UserService(db).get_all(),
-        rolling_all_enabled=False,
         last_scan=None,
         last_scan_identifier=None,
         auth_enabled=False,
     )
 
-    assert 'class="user-item user-inactive"' in html
-    assert '<span class="user-status">Inactive</span>' in html
+    assert f'<tr id="user-{user.id}" class="user-inactive"' in html
+    assert '<option value="inactive" selected>inactive</option>' in html
 
 
 class PollingReader:
