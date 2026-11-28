@@ -1,7 +1,6 @@
 """Authenticated management of any user's door jingles."""
 
 import asyncio
-from contextlib import suppress
 from http import HTTPStatus
 from threading import BoundedSemaphore
 from typing import Annotated
@@ -11,12 +10,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
 from app.dependencies import DbSession, verify_api_key
-from app.jingle_audio import (
-    DECODER_SOCKET,
-    MAX_PCM_BYTES,
-    MAX_UPLOAD_BYTES,
-    prepare_wav,
-)
+from app.jingle_audio import MAX_UPLOAD_BYTES, prepare_wav
 from app.models.user import User
 from app.schemas.jingle import JingleResponse
 from app.services.jingle_service import JingleService
@@ -33,12 +27,7 @@ UPLOAD_BODY = {
         "required": True,
         "content": {
             mime: {"schema": {"type": "string", "format": "binary"}}
-            for mime in (
-                "audio/wav",
-                "audio/mpeg",
-                "audio/ogg",
-                "application/octet-stream",
-            )
+            for mime in ("audio/wav", "audio/x-wav", "application/octet-stream")
         },
     }
 }
@@ -79,37 +68,6 @@ async def read_upload(request: Request) -> bytearray:
     return upload
 
 
-async def decode_upload(upload: bytearray) -> bytes:
-    try:
-        async with asyncio.timeout(20):
-            reader, writer = await asyncio.open_unix_connection(DECODER_SOCKET)
-            try:
-                writer.write(upload)
-                await writer.drain()
-                writer.write_eof()
-                result = await reader.readexactly(1)
-                if result == b"\x01":
-                    raise HTTPException(
-                        HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
-                        "Upload a decodable audio-only WAV, MP3, or Ogg file",
-                    )
-                if result != b"\x00":
-                    raise OSError("Decoder failed")
-                try:
-                    await reader.readexactly(MAX_PCM_BYTES + 1)
-                except asyncio.IncompleteReadError as exc:
-                    return exc.partial
-                raise OSError("Decoder returned too much audio")
-            finally:
-                writer.close()
-                with suppress(OSError):
-                    await writer.wait_closed()
-    except (OSError, EOFError, TimeoutError) as exc:
-        raise HTTPException(
-            HTTPStatus.SERVICE_UNAVAILABLE, "Audio decoder unavailable"
-        ) from exc
-
-
 async def save_upload(
     user_id: int, slot: int | None, request: Request, db: DbSession
 ) -> JingleResponse:
@@ -117,12 +75,11 @@ async def save_upload(
         raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, "Audio uploads are busy")
     try:
         upload = await read_upload(request)
-        pcm = await decode_upload(upload)
         try:
-            wav, duration = await run_in_threadpool(prepare_wav, pcm)
+            wav, duration = await run_in_threadpool(prepare_wav, upload)
         except ValueError as exc:
             raise HTTPException(
-                HTTPStatus.SERVICE_UNAVAILABLE, "Invalid decoder response"
+                HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Upload an uncompressed PCM WAV file"
             ) from exc
         clip = await run_in_threadpool(
             JingleService(db).save, user_id, slot, wav, duration

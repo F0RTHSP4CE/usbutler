@@ -1,9 +1,7 @@
 """Best-effort background playback through the Pi's default output."""
 
-import io
 import logging
 import subprocess
-import wave
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager
 from datetime import date, datetime
@@ -15,7 +13,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.jingle_audio import MAX_SECONDS, SAMPLE_RATE
+from app.jingle_audio import parse_pcm_wav
 from app.models.jingle import Jingle
 from app.models.user import User
 
@@ -84,20 +82,20 @@ class JinglePlayer:
 
 
 def play_wav(wav: bytes) -> None:
+    pcm = parse_pcm_wav(wav)
     if settings.JINGLE_AUDIO_BACKEND == "pipewire":
         command = [
             "pw-play",
             "--raw",
             "--rate",
-            str(SAMPLE_RATE),
+            str(pcm.sample_rate),
             "--channels",
-            "1",
+            str(pcm.channels),
             "--format",
-            "s16",
+            ("u8", "s16", "s24", "s32")[pcm.sample_width - 1],
             "-",
         ]
-        with wave.open(io.BytesIO(wav), "rb") as source:
-            audio = source.readframes(source.getnframes())
+        audio = wav[pcm.data_start : pcm.data_end]
     elif settings.JINGLE_AUDIO_BACKEND == "alsa":
         command = ["aplay", "-q", "-D", "default", "-t", "wav", "-"]
         audio = wav
@@ -106,4 +104,4 @@ def play_wav(wav: bytes) -> None:
             f"Unknown JINGLE_AUDIO_BACKEND: {settings.JINGLE_AUDIO_BACKEND}"
         )
 
-    subprocess.run(command, input=audio, check=True, timeout=MAX_SECONDS + 4)
+    subprocess.run(command, input=audio, check=True, timeout=pcm.duration + 4)

@@ -1,40 +1,102 @@
-"""Limits and PCM format shared by the API and isolated decoder."""
+"""Validate PCM WAV uploads and fade the original samples in place."""
 
-import io
-import sys
-import wave
-from array import array
+import struct
+from dataclasses import dataclass
 
 MAX_UPLOAD_BYTES = 10_000_000
-MAX_SECONDS = 10
-SAMPLE_RATE = 48_000
-SAMPLE_WIDTH = 2
-MAX_PCM_BYTES = MAX_SECONDS * SAMPLE_RATE * SAMPLE_WIDTH
-DECODER_SOCKET = "/run/jingle-decoder/socket/decoder.sock"
+PCM_SUBFORMAT = bytes.fromhex("0100000000001000800000aa00389b71")
 
 
-def prepare_wav(pcm: bytes) -> tuple[bytes, float]:
-    """Apply a fade to mono, little-endian 16-bit PCM and wrap it as WAV."""
-    if not pcm or len(pcm) > MAX_PCM_BYTES or len(pcm) % SAMPLE_WIDTH:
-        raise ValueError("Invalid decoded audio length")
+@dataclass(frozen=True)
+class PcmWave:
+    channels: int
+    sample_rate: int
+    sample_width: int
+    valid_bits: int
+    data_start: int
+    data_end: int
 
-    samples = array("h")
-    samples.frombytes(pcm)
-    if sys.byteorder != "little":
-        samples.byteswap()
+    @property
+    def frame_size(self) -> int:
+        return self.channels * self.sample_width
 
-    fade_samples = min(SAMPLE_RATE // 2, len(samples) // 2)
-    if fade_samples > 1:
-        for index in range(fade_samples):
-            gain = (fade_samples - 1 - index) / (fade_samples - 1)
-            sample_index = len(samples) - fade_samples + index
-            samples[sample_index] = round(samples[sample_index] * gain)
-    samples[-1] = 0
+    @property
+    def frame_count(self) -> int:
+        return (self.data_end - self.data_start) // self.frame_size
 
-    if sys.byteorder != "little":
-        samples.byteswap()
-    output = io.BytesIO()
-    with wave.open(output, "wb") as wav:
-        wav.setparams((1, SAMPLE_WIDTH, SAMPLE_RATE, 0, "NONE", "not compressed"))
-        wav.writeframes(samples.tobytes())
-    return output.getvalue(), len(samples) / SAMPLE_RATE
+    @property
+    def duration(self) -> float:
+        return self.frame_count / self.sample_rate
+
+
+def parse_pcm_wav(wav: bytes | bytearray) -> PcmWave:
+    if wav[:4] != b"RIFF" or wav[8:12] != b"WAVE":
+        raise ValueError("Expected a RIFF WAV file")
+    if struct.unpack_from("<I", wav, 4)[0] + 8 != len(wav):
+        raise ValueError("Invalid RIFF size")
+
+    fmt = data = None
+    offset = 12
+    while offset < len(wav):
+        if len(wav) - offset < 8:
+            raise ValueError("Incomplete WAV chunk header")
+        name, size = struct.unpack_from("<4sI", wav, offset)
+        start = offset + 8
+        end = start + size
+        if end > len(wav):
+            raise ValueError("Incomplete WAV chunk")
+        if name == b"fmt ":
+            if fmt is not None or size < 16:
+                raise ValueError("Invalid WAV format chunk")
+            fmt = (start, size)
+        elif name == b"data":
+            if fmt is None or data is not None or not size:
+                raise ValueError("Invalid WAV data chunk")
+            data = (start, end)
+        offset = end + (size % 2)
+
+    if fmt is None or data is None:
+        raise ValueError("Missing WAV format or data chunk")
+    start, size = fmt
+    code, channels, rate, _, alignment, bits = struct.unpack_from("<HHIIHH", wav, start)
+    valid_bits = bits
+    if code == 0xFFFE and size >= 40 and wav[start + 24 : start + 40] == PCM_SUBFORMAT:
+        extension_size, valid_bits = struct.unpack_from("<HH", wav, start + 16)
+        if not 22 <= extension_size <= size - 18:
+            raise ValueError("Invalid PCM format extension")
+    elif code != 1:
+        raise ValueError("Expected uncompressed integer PCM")
+    if (
+        bits not in (8, 16, 24, 32)
+        or not 1 <= valid_bits <= bits
+        or not (channels and rate)
+    ):
+        raise ValueError("Invalid PCM format")
+
+    pcm = PcmWave(channels, rate, bits // 8, valid_bits, *data)
+    if alignment != pcm.frame_size or (pcm.data_end - pcm.data_start) % pcm.frame_size:
+        raise ValueError("Invalid PCM frame alignment")
+    return pcm
+
+
+def prepare_wav(upload: bytearray) -> tuple[bytes, float]:
+    pcm = parse_pcm_wav(upload)
+    frame_size = pcm.frame_size
+    sample_width = pcm.sample_width
+    fade_frames = max(1, min(pcm.sample_rate // 2, pcm.frame_count // 2))
+    fade_start = pcm.data_end - fade_frames * frame_size
+    fade_steps = max(1, fade_frames - 1)
+    signed = sample_width != 1
+    bias = 0 if signed else 128  # WAV stores 8-bit samples as unsigned PCM.
+    padding_bits = sample_width * 8 - pcm.valid_bits
+
+    for frame in range(fade_frames):
+        gain = (fade_frames - 1 - frame) / fade_steps
+        frame_start = fade_start + frame * frame_size
+        for offset in range(frame_start, frame_start + frame_size, sample_width):
+            end = offset + sample_width
+            sample = int.from_bytes(upload[offset:end], "little", signed=signed) - bias
+            faded = (round((sample >> padding_bits) * gain) << padding_bits) + bias
+            upload[offset:end] = faded.to_bytes(sample_width, "little", signed=signed)
+
+    return bytes(upload), pcm.duration

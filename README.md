@@ -69,12 +69,12 @@ Use `X-API-Key` to manage clips for any user under `/api/users/{user_id}/jingles
 `GET` lists the slots and `POST` uploads a new clip, replacing the oldest when
 all three slots are full. Append `/{slot}` for `GET` (WAV playback), `PUT`
 (replace or fill that slot), and `DELETE`. Send the file as the request body.
-The decoder accepts audio-only WAV, MP3, and Ogg files up to 10 MB (10,000,000
-bytes). It keeps the first 10 seconds and fades the end of the resulting clip.
+Uploads accept uncompressed 8-, 16-, 24-, or 32-bit integer PCM WAV files up to
+10 MB (10,000,000 bytes). The app fades out the tail of the original clip.
 
 ```sh
-curl -X POST -H "X-API-Key: $USBUTLER_API_KEY" -H 'Content-Type: audio/mpeg' \
-    --data-binary @jingle.mp3 http://localhost:8000/api/users/42/jingles
+curl -X POST -H "X-API-Key: $USBUTLER_API_KEY" -H 'Content-Type: audio/wav' \
+    --data-binary @jingle.wav http://localhost:8000/api/users/42/jingles
 ```
 
 ### Raspberry Pi audio

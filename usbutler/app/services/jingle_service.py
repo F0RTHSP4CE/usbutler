@@ -1,4 +1,4 @@
-"""Store normalized jingles and manage a user's three upload slots."""
+"""Store WAV jingles and manage a user's three upload slots."""
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session

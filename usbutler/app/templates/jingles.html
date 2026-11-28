@@ -20,13 +20,13 @@
             <p id="jingle-error" role="alert" hidden></p>
         </section>
         <section class="section">
-            <h3>Upload audio</h3>
+            <h3>Upload WAV</h3>
             <div class="form-row">
                 <label for="jingle-file">Audio file</label>
                 <input id="jingle-file" type="file" required aria-describedby="jingle-upload-help"
-                       accept=".wav,.mp3,.ogg,.oga,.opus,audio/wav,audio/mpeg,audio/ogg,audio/opus">
-                <p id="jingle-upload-help">WAV, MP3, or Ogg up to {{ max_upload_bytes // 1000000 }} MB.
-                    Clips are trimmed to {{ max_seconds }} seconds and fade out at the end.</p>
+                       accept=".wav,audio/wav,audio/x-wav">
+                <p id="jingle-upload-help">Uncompressed PCM WAV up to {{ max_upload_bytes // 1000000 }} MB.
+                    Clips fade out at the end.</p>
             </div>
             <div class="form-row">
                 <label for="jingle-slot">Save as</label>

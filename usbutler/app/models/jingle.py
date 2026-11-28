@@ -1,4 +1,4 @@
-"""A user's normalized door jingle in one of three slots."""
+"""A user's WAV door jingle in one of three slots."""
 
 from datetime import datetime
 from typing import TYPE_CHECKING

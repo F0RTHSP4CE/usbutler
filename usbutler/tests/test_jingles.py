@@ -1,14 +1,11 @@
-"""Jingle management, decoding, and eligibility through the door entry points."""
+"""Jingle uploads, playback, and eligibility through the door entry points."""
 
 import io
-import shutil
-import socketserver
 import struct
-import subprocess
 import wave
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
-from threading import Thread
+from unittest.mock import Mock
 
 import pytest
 from fastapi import FastAPI
@@ -19,8 +16,7 @@ from sqlalchemy.orm import sessionmaker
 import app.dependencies as dependencies
 from app.config import settings
 from app.database import Base
-from app.jingle_audio import MAX_UPLOAD_BYTES, SAMPLE_RATE
-from app.jingle_decoder import DecodeRequest
+from app.jingle_audio import MAX_UPLOAD_BYTES
 from app.models.door import Door
 from app.models.door_event import DoorEvent, DoorEventType
 from app.models.user import User
@@ -60,27 +56,14 @@ def system(tmp_path, monkeypatch):
     engine.dispose()
 
 
-@pytest.fixture
-def decoder(tmp_path, monkeypatch):
-    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
-        pytest.skip("requires FFmpeg and FFprobe")
-    socket_path = str(tmp_path / "decoder.sock")
-    monkeypatch.setattr("app.routers.jingles.DECODER_SOCKET", socket_path)
-    with socketserver.UnixStreamServer(socket_path, DecodeRequest) as server:
-        thread = Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        try:
-            yield
-        finally:
-            server.shutdown()
-            thread.join()
-
-
-def source_wav(frames: int, amplitude: int = 12_000) -> bytes:
+def source_wav(
+    frames: int, *, rate: int = 48_000, samples: tuple[int, ...] = (12_000,)
+) -> bytes:
     output = io.BytesIO()
+    channels = len(samples)
     with wave.open(output, "wb") as clip:
-        clip.setparams((1, 2, SAMPLE_RATE, 0, "NONE", "not compressed"))
-        clip.writeframes(struct.pack("<h", amplitude) * frames)
+        clip.setparams((channels, 2, rate, 0, "NONE", "not compressed"))
+        clip.writeframes(struct.pack(f"<{channels}h", *samples) * frames)
     return output.getvalue()
 
 
@@ -102,7 +85,7 @@ def test_jingle_management_page_requires_admin_session(system, monkeypatch):
     assert client.get(page_url).status_code == 503
 
 
-def test_cross_user_upload_trim_fade_and_replace(system, decoder):
+def test_cross_user_upload_fade_and_replace(system):
     client, _, alice = system
     url = "/api/users/2/jingles"
     short = source_wav(4800)
@@ -120,7 +103,8 @@ def test_cross_user_upload_trim_fade_and_replace(system, decoder):
     )
     assert client.get(f"{url}/1", headers=alice).content == previous
 
-    exact_cap = source_wav((MAX_UPLOAD_BYTES - 44) // 2)
+    frames = (MAX_UPLOAD_BYTES - 44) // 2
+    exact_cap = source_wav(frames)
     assert len(exact_cap) == MAX_UPLOAD_BYTES
     assert client.post(url, content=exact_cap + b"x", headers=alice).status_code == 413
     assert (
@@ -129,16 +113,17 @@ def test_cross_user_upload_trim_fade_and_replace(system, decoder):
     )
     response = client.post(url, content=exact_cap, headers=alice)
     assert response.status_code == 201
-    assert response.json()["slot"] == 1 and response.json()["duration_seconds"] == 10
+    assert response.json()["slot"] == 1
+    assert response.json()["duration_seconds"] == frames / 48_000
     assert [item["slot"] for item in client.get(url, headers=alice).json()] == [1, 2, 3]
 
     response = client.get(f"{url}/1", headers=alice)
     assert response.headers["content-type"] == "audio/wav"
     with wave.open(io.BytesIO(response.content)) as clip:
-        assert clip.getnframes() == 10 * SAMPLE_RATE
-        clip.setpos(int(9.6 * SAMPLE_RATE))
+        assert clip.getnframes() == frames
+        clip.setpos(frames - 19_200)
         before = int.from_bytes(clip.readframes(1), "little", signed=True)
-        clip.setpos(int(9.9 * SAMPLE_RATE))
+        clip.setpos(frames - 4_800)
         after = int.from_bytes(clip.readframes(1), "little", signed=True)
         clip.setpos(clip.getnframes() - 1)
         assert before > after > 0 and clip.readframes(1) == b"\0\0"
@@ -151,20 +136,56 @@ def test_cross_user_upload_trim_fade_and_replace(system, decoder):
     assert client.get(f"{url}/2", headers=alice).status_code == 404
 
 
-def test_jingle_decoder_timeout_returns_service_unavailable(
-    system, decoder, monkeypatch
-):
+def test_upload_fades_original_stereo_wav_and_preserves_metadata(system):
     client, _, alice = system
+    url = "/api/users/2/jingles"
+    samples = (12_000, -8_000)
+    original = source_wav(44_100, rate=44_100, samples=samples)
+    metadata = b"JUNK\x03\x00\x00\x00abc\x00"
+    wav = original[:4] + struct.pack("<I", len(original) + len(metadata) - 8)
+    wav += original[8:12] + metadata + original[12:]
 
-    def time_out(command, *, timeout, **kwargs):
-        raise subprocess.TimeoutExpired(command, timeout)
+    assert client.post(url, content=wav[:-1], headers=alice).status_code == 415
+    compressed = original[:20] + b"\x11\x00" + original[22:]
+    assert client.post(url, content=compressed, headers=alice).status_code == 415
 
-    monkeypatch.setattr("app.jingle_decoder.subprocess.run", time_out)
     response = client.post(
-        "/api/users/2/jingles", content=source_wav(4800), headers=alice
+        url, content=wav, headers={**alice, "Content-Type": "audio/x-wav"}
     )
-    assert response.status_code == 503
-    assert response.json()["detail"] == "Audio decoder unavailable"
+    assert response.status_code == 201 and response.json()["duration_seconds"] == 1
+    stored = client.get(f"{url}/1", headers=alice).content
+    fade_start = len(wav) - 22_050 * 4
+    assert len(stored) == len(wav) and stored[:fade_start] == wav[:fade_start]
+    middle = len(stored) - 11_025 * 4
+    left, right = struct.unpack_from("<hh", stored, middle)
+    assert (left, right) == (6_000, -4_000)
+    assert stored[-4:] == b"\0\0\0\0"
+
+
+def test_pipewire_plays_uploaded_wav_at_its_original_rate_and_duration(monkeypatch):
+    wav = source_wav(44_100 * 11, rate=44_100, samples=(12_000, -8_000))
+    run = Mock()
+    monkeypatch.setattr(settings, "JINGLE_AUDIO_BACKEND", "pipewire")
+    monkeypatch.setattr(jingle_player.subprocess, "run", run)
+
+    jingle_player.play_wav(wav)
+
+    run.assert_called_once_with(
+        [
+            "pw-play",
+            "--raw",
+            "--rate",
+            "44100",
+            "--channels",
+            "2",
+            "--format",
+            "s16",
+            "-",
+        ],
+        input=wav[44:],
+        check=True,
+        timeout=15,
+    )
 
 
 def test_door_selection_and_delegated_opening_limit(system, monkeypatch):
