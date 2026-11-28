@@ -79,8 +79,11 @@ def parse_pcm_wav(wav: bytes | bytearray) -> PcmWave:
     return pcm
 
 
-def prepare_wav(upload: bytearray) -> tuple[bytes, float]:
+def prepare_wav(upload: bytearray, *, fade: bool = True) -> tuple[bytes, float]:
     pcm = parse_pcm_wav(upload)
+    if not fade:
+        return bytes(upload), pcm.duration
+
     frame_size = pcm.frame_size
     sample_width = pcm.sample_width
     fade_frames = max(1, min(pcm.sample_rate // 2, pcm.frame_count // 2))

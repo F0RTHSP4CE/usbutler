@@ -69,14 +69,14 @@ async def read_upload(request: Request) -> bytearray:
 
 
 async def save_upload(
-    user_id: int, slot: int | None, request: Request, db: DbSession
+    user_id: int, slot: int | None, request: Request, db: DbSession, *, fade: bool
 ) -> JingleResponse:
     if not _upload_slots.acquire(blocking=False):
         raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, "Audio uploads are busy")
     try:
         upload = await read_upload(request)
         try:
-            wav, duration = await run_in_threadpool(prepare_wav, upload)
+            wav, duration = await run_in_threadpool(prepare_wav, upload, fade=fade)
         except ValueError as exc:
             raise HTTPException(
                 HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Upload an uncompressed PCM WAV file"
@@ -101,16 +101,16 @@ def list_jingles(user_id: int, db: DbSession, response: Response):
 
 @router.post("", status_code=HTTPStatus.CREATED, openapi_extra=UPLOAD_BODY)
 async def upload_jingle(
-    user_id: int, request: Request, db: DbSession
+    user_id: int, request: Request, db: DbSession, fade: bool = True
 ) -> JingleResponse:
-    return await save_upload(user_id, None, request, db)
+    return await save_upload(user_id, None, request, db, fade=fade)
 
 
 @router.put("/{slot}", openapi_extra=UPLOAD_BODY)
 async def replace_jingle(
-    user_id: int, slot: Slot, request: Request, db: DbSession
+    user_id: int, slot: Slot, request: Request, db: DbSession, fade: bool = True
 ) -> JingleResponse:
-    return await save_upload(user_id, slot, request, db)
+    return await save_upload(user_id, slot, request, db, fade=fade)
 
 
 @router.get(

@@ -70,7 +70,9 @@ Use `X-API-Key` to manage clips for any user under `/api/users/{user_id}/jingles
 all three slots are full. Append `/{slot}` for `GET` (WAV playback), `PUT`
 (replace or fill that slot), and `DELETE`. Send the file as the request body.
 Uploads accept uncompressed 8-, 16-, 24-, or 32-bit integer PCM WAV files up to
-10 MB (10,000,000 bytes). The app fades out the tail of the original clip.
+10 MB (10,000,000 bytes). The app fades out the tail by default. Clients that
+already process the audio, such as Botka, can pass `?fade=false` on `POST` and
+`PUT` to store the validated WAV as supplied.
 
 ```sh
 curl -X POST -H "X-API-Key: $USBUTLER_API_KEY" -H 'Content-Type: audio/wav' \

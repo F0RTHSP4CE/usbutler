@@ -162,6 +162,28 @@ def test_upload_fades_original_stereo_wav_and_preserves_metadata(system):
     assert stored[-4:] == b"\0\0\0\0"
 
 
+@pytest.mark.parametrize(("method", "slot_path"), [("POST", ""), ("PUT", "/1")])
+def test_preprocessed_wav_is_validated_and_stored_without_a_second_fade(
+    system, method, slot_path
+):
+    client, _, alice = system
+    url = "/api/users/2/jingles"
+    wav = source_wav(44_100, rate=44_100, samples=(12_000, -8_000))
+
+    response = client.request(
+        method, f"{url}{slot_path}?fade=false", content=wav, headers=alice
+    )
+    assert response.status_code == (201 if method == "POST" else 200)
+    assert response.json()["duration_seconds"] == 1
+    assert client.get(f"{url}/1", headers=alice).content == wav
+
+    response = client.request(
+        method, f"{url}{slot_path}?fade=false", content=b"not WAV", headers=alice
+    )
+    assert response.status_code == 415
+    assert client.get(f"{url}/1", headers=alice).content == wav
+
+
 def test_pipewire_plays_uploaded_wav_at_its_original_rate_and_duration(monkeypatch):
     wav = source_wav(44_100 * 11, rate=44_100, samples=(12_000, -8_000))
     run = Mock()
