@@ -3,22 +3,31 @@
 
 {% block content %}
 <main>
-<h2>Jingles{% if user %} for {{ user.username }}{% endif %}</h2>
+<h2 id="jingle-users">Jingles</h2>
 {% if users %}
-<form class="form-row" method="get" action="{{ url_for('jingles_page').path }}">
-    <label for="jingle-user">User</label>
-    <select id="jingle-user" name="user_id" required>
-        <option value=""{% if not user %} selected{% endif %} disabled>Select a user</option>
+<table id="jingle-users-table" aria-labelledby="jingle-users">
+    <thead>
+        <tr><th scope="col">User</th><th scope="col">Actions</th></tr>
+    </thead>
+    <tbody>
         {% for candidate in users %}
-        <option value="{{ candidate.id }}"{% if user and candidate.id == user.id %} selected{% endif %}>{{ candidate.username }}</option>
+        <tr>
+            <td class="wrap" style="overflow-wrap: anywhere">{{ candidate.username }}</td>
+            <td>
+                <a href="{{ url_for('jingles_page').path }}?user_id={{ candidate.id }}#jingle-editor"
+                   aria-label="Manage jingles for {{ candidate.username }}"
+                   {% if user and candidate.id == user.id %}aria-current="true"{% endif %}>Manage</a>
+            </td>
+        </tr>
         {% endfor %}
-    </select>
-    <button type="submit">Manage jingles</button>
-</form>
+    </tbody>
+</table>
 {% else %}
 <p>No users yet.</p>
 {% endif %}
 {% if user %}
+<h3 id="jingle-editor" tabindex="-1">Jingles for {{ user.username }}</h3>
+<p><a href="#jingle-users">Back to user table</a></p>
 <form id="jingle-form" data-user-id="{{ user.id }}" data-upload-limit="{{ max_upload_bytes }}">
     <fieldset id="jingle-controls" disabled style="border: 0; margin: 0; padding: 0">
         <section class="section">
@@ -36,7 +45,7 @@
             <p id="jingle-error" role="alert" hidden></p>
         </section>
         <section class="section">
-            <h3>Upload WAV</h3>
+            <h4>Upload WAV</h4>
             <div class="form-row">
                 <label for="jingle-file">Audio file</label>
                 <input id="jingle-file" type="file" required aria-describedby="jingle-upload-help"

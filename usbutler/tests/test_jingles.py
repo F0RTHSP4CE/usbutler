@@ -84,13 +84,18 @@ def test_jingle_management_page_requires_admin_session(system, monkeypatch):
     assert f'href="{old_url}"' not in users_page
     response = client.get(page_url)
     assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
-    assert '<option value="1">alice</option>' in response.text
-    assert '<option value="2">bob</option>' in response.text
+    assert 'id="jingle-users-table"' in response.text
+    assert f'href="{page_url}?user_id=1#jingle-editor"' in response.text
+    assert f'href="{user_url}#jingle-editor"' in response.text
+    assert 'aria-label="Manage jingles for alice"' in response.text
+    assert 'aria-label="Manage jingles for bob"' in response.text
+    assert 'name="user_id"' not in response.text
     assert 'id="jingle-form"' not in response.text
 
     response = client.get(user_url)
     assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
-    assert '<option value="2" selected>bob</option>' in response.text
+    assert f'href="{page_url}?user_id=1#jingle-editor"' in response.text
+    assert 'aria-current="true">Manage</a>' in response.text
     assert 'data-user-id="2" data-upload-limit="10000000"' in response.text
     assert "Uncompressed PCM WAV up to 15 seconds" in response.text
     assert "Jingles for bob" in response.text

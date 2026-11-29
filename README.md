@@ -67,8 +67,8 @@ The default is 100%. Set it to 0% to mute jingles without using anyone's daily p
 Use **Reset all jingle cooldowns** on the **Doors** page to let everyone play
 another jingle on their next eligible door opening.
 
-In the web UI, open **Jingles** and choose a user to listen to, upload, replace,
-or delete their clips.
+In the web UI, open **Jingles** and select **Manage** in a user's row to listen
+to, upload, replace, or delete their clips.
 
 Use `X-API-Key` to manage clips for any user under `/api/users/{user_id}/jingles`.
 `GET` lists the slots and `POST` uploads a new clip, replacing the oldest when
