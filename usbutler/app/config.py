@@ -40,7 +40,6 @@ class Settings:
 
     BUTTON_DEBOUNCE_TIME = float(os.getenv("BUTTON_DEBOUNCE_TIME", "3"))
 
-    JINGLE_TIMEZONE = os.getenv("JINGLE_TIMEZONE", "UTC")
     JINGLE_AUDIO_BACKEND = os.getenv("JINGLE_AUDIO_BACKEND", "alsa")
 
     ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")

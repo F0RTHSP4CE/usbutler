@@ -4,7 +4,7 @@ import io
 import struct
 import wave
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from datetime import datetime, timedelta
 from unittest.mock import Mock
 
 import pytest
@@ -382,7 +382,7 @@ def test_door_selection_and_delegated_opening_limit(system, monkeypatch):
 def test_admin_can_reset_all_jingle_cooldowns(system, monkeypatch):
     client, sessions, alice = system
     url = "/api/doors/jingles/reset-cooldowns"
-    day = date(2026, 8, 1)
+    now = datetime(2026, 8, 1, 23)
     clips = {1: b"alice", 2: b"bob"}
     with sessions() as db:
         for user_id, clip in clips.items():
@@ -390,41 +390,44 @@ def test_admin_can_reset_all_jingle_cooldowns(system, monkeypatch):
 
     player = jingle_player.JinglePlayer(sessions)
     for user_id, clip in clips.items():
-        assert player._claim_clip(user_id, None, day) == clip
+        assert player._claim_clip(user_id, None, now) == clip
 
     assert client.post(url).status_code == 401
     assert client.post(url, headers=alice).status_code == 403
     for user_id in clips:
-        assert player._claim_clip(user_id, None, day) is None
+        assert player._claim_clip(user_id, None, now) is None
 
     client.cookies.set("api_key", ADMIN["X-API-Key"])
     assert 'id="resetJingleCooldownsBtn"' in client.get("/doors").text
     assert client.post(url, headers=ADMIN).status_code == 204
     assert client.post(url, headers=ADMIN).status_code == 204
     for user_id, clip in clips.items():
-        assert player._claim_clip(user_id, None, day) == clip
-        assert player._claim_clip(user_id, None, day) is None
+        assert player._claim_clip(user_id, None, now) == clip
+        assert player._claim_clip(user_id, None, now) is None
 
     monkeypatch.setattr(settings, "ADMIN_PASSWORD", "")
     assert 'id="resetJingleCooldownsBtn"' not in client.get("/doors").text
 
 
-def test_concurrent_daily_claims_persist_and_reset(system):
+def test_concurrent_claims_persist_for_twelve_hours(system):
     _, sessions, _ = system
     with sessions() as db:
         JingleService(db).save(1, None, b"clip", 1)
 
-    day = date(2026, 8, 1)
+    now = datetime(2026, 8, 1, 23)
     with ThreadPoolExecutor(max_workers=4) as executor:
         results = list(
             executor.map(
                 lambda _: jingle_player.JinglePlayer(sessions)._claim_clip(
-                    1, None, day
+                    1, None, now
                 ),
                 range(8),
             )
         )
     assert results.count(b"clip") == 1
     player = jingle_player.JinglePlayer(sessions)
-    assert player._claim_clip(1, None, day) is None
-    assert player._claim_clip(1, None, date(2026, 8, 2)) == b"clip"
+    assert player._claim_clip(1, None, datetime(2026, 8, 2)) is None
+    expiry = now + timedelta(hours=12)
+    assert player._claim_clip(1, None, expiry - timedelta(microseconds=1)) is None
+    assert player._claim_clip(1, None, expiry) == b"clip"
+    assert player._claim_clip(1, None, expiry + timedelta(hours=1)) is None

@@ -57,15 +57,17 @@ URLs, headers, or bodies are stored in the database and can be read by admins.
 
 Sign in with `ADMIN_PASSWORD` and check **Play jingles** next to each eligible
 door on the **Doors** page. The checkboxes save immediately. After a successful
-card or API open, the app picks one clip at random, at most once per user per day
-across all enabled doors. `JINGLE_TIMEZONE` controls when the limit resets and
-defaults to `UTC`. API opens with `on_behalf_of` use that exact username's clips
-and daily allowance. Physical buttons are silent.
+card or API open, the app picks one clip at random, at most once every 12 hours
+per user across all enabled doors. API opens with `on_behalf_of` use that exact
+username's clips and cooldown. Physical buttons are silent.
 Set **Jingle volume** on the **Doors** page to control playback across all doors.
 Volume changes save automatically.
-The default is 100%. Set it to 0% to mute jingles without using anyone's daily play.
+The default is 100%. Set it to 0% to mute jingles without starting a cooldown.
 Use **Reset all jingle cooldowns** on the **Doors** page to let everyone play
 another jingle on their next eligible door opening.
+
+When upgrading from daily cooldowns, existing records expire at their previously
+scheduled midnight in the old `JINGLE_TIMEZONE` (UTC by default).
 
 In the web UI, open **Jingles** to see each user's clips and listen to, upload,
 replace, or delete them directly in the table.

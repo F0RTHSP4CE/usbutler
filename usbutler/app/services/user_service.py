@@ -15,7 +15,7 @@ def lock_user(db: Session, user_id: int) -> bool:
     result = db.execute(
         update(User)
         .where(User.id == user_id)
-        .values(last_jingle_day=User.last_jingle_day)
+        .values(jingle_cooldown_until=User.jingle_cooldown_until)
     )
     return result.rowcount == 1
 
@@ -46,8 +46,8 @@ class UserService:
     def reset_jingle_cooldowns(self) -> None:
         self.db.execute(
             update(User)
-            .where(User.last_jingle_day.is_not(None))
-            .values(last_jingle_day=None)
+            .where(User.jingle_cooldown_until.is_not(None))
+            .values(jingle_cooldown_until=None)
         )
         self.db.commit()
 

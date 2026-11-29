@@ -1,5 +1,7 @@
 """Migration tests for fresh and unversioned legacy SQLite databases."""
 
+from datetime import datetime
+
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, inspect, text
@@ -53,7 +55,7 @@ def test_fresh_database_migrates_to_data_rotation_schema(tmp_path, monkeypatch):
             connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
-            == "0006_jingle_volume"
+            == "0007_jingle_cooldown"
         )
 
 
@@ -139,4 +141,39 @@ def test_http_hooks_upgrade_preserves_versioned_database(tmp_path, monkeypatch):
         assert connection.scalar(text("SELECT jingle_enabled FROM doors WHERE id = 1")) == 0
         assert connection.scalar(text("SELECT event_type FROM door_events")) == "BUTTON"
         assert connection.scalar(text("SELECT volume FROM jingle_settings")) == 100
+    engine.dispose()
+
+
+def test_jingle_cooldown_upgrade_preserves_scheduled_expiry(tmp_path, monkeypatch):
+    project_dir = migration_bootstrap.Path(__file__).resolve().parent.parent
+    url = f"sqlite:///{tmp_path / 'jingle-cooldowns.db'}"
+    migration_config = config(project_dir, url)
+    command.upgrade(migration_config, "0006_jingle_volume")
+    monkeypatch.setenv("JINGLE_TIMEZONE", "Asia/Tbilisi")
+
+    engine = create_engine(url)
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO users (id, username, status, last_jingle_day) "
+                "VALUES (1, 'played', 'ACTIVE', '2026-08-01'), (2, 'new', 'ACTIVE', NULL)"
+            )
+        )
+
+    command.upgrade(migration_config, "head")
+    assert "last_jingle_day" not in {
+        column["name"] for column in inspect(engine).get_columns("users")
+    }
+    with engine.connect() as connection:
+        expiries = connection.scalars(
+            text("SELECT jingle_cooldown_until FROM users ORDER BY id")
+        ).all()
+        assert datetime.fromisoformat(expiries[0]) == datetime(2026, 8, 1, 20)
+        assert expiries[1] is None
+
+    command.downgrade(migration_config, "0006_jingle_volume")
+    with engine.connect() as connection:
+        assert connection.scalars(
+            text("SELECT last_jingle_day FROM users ORDER BY id")
+        ).all() == ["2026-08-01", None]
     engine.dispose()

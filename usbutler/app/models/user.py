@@ -1,7 +1,7 @@
 """User model."""
 
 import enum
-from datetime import date
+from datetime import datetime
 from typing import TYPE_CHECKING, List, Optional
 from sqlalchemy import Boolean, String, Enum, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -34,7 +34,7 @@ class User(Base):
     mifare_rotation_enabled: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=false()
     )
-    last_jingle_day: Mapped[date | None] = mapped_column()
+    jingle_cooldown_until: Mapped[datetime | None] = mapped_column()
     identifiers: Mapped[List["Identifier"]] = relationship(
         "Identifier", back_populates="user", cascade="all, delete-orphan"
     )
