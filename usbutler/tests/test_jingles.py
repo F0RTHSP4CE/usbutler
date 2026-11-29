@@ -70,13 +70,20 @@ def source_wav(
 
 
 def test_jingle_management_page_requires_admin_session(system, monkeypatch):
-    client, _, alice = system
+    client, sessions, alice = system
     page_url = "/jingles"
     user_url = f"{page_url}?user_id=2"
     old_url = "/users/2/jingles"
     for url in (page_url, user_url, old_url):
         response = client.get(url, headers=alice, follow_redirects=False)
         assert response.status_code == 302 and response.headers["location"] == "/login"
+
+    with sessions() as db:
+        jingles = JingleService(db)
+        jingles.save(1, 3, source_wav(4_800), 0.1)
+        jingles.save(2, 1, source_wav(9_600), 0.2)
+        db.add(User(id=3, username="charlie"))
+        db.commit()
 
     client.cookies.set("api_key", ADMIN["X-API-Key"])
     users_page = client.get("/").text
@@ -85,22 +92,27 @@ def test_jingle_management_page_requires_admin_session(system, monkeypatch):
     response = client.get(page_url)
     assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
     assert 'id="jingle-users-table"' in response.text
-    assert f'href="{page_url}?user_id=1#jingle-editor"' in response.text
-    assert f'href="{user_url}#jingle-editor"' in response.text
-    assert 'aria-label="Manage jingles for alice"' in response.text
-    assert 'aria-label="Manage jingles for bob"' in response.text
-    assert 'name="user_id"' not in response.text
-    assert 'id="jingle-form"' not in response.text
+    assert 'data-upload-limit="10000000"' in response.text
+    assert "Uncompressed PCM WAV up to 15 seconds" in response.text
+    for user_id, username, summary in (
+        (1, "alice", "Jingle 3 · 0.10 s"),
+        (2, "bob", "Jingle 1 · 0.20 s"),
+        (3, "charlie", "No jingles uploaded."),
+    ):
+        row = response.text.split(f'<tr data-user-id="{user_id}"', 1)[1].split("</tr>", 1)[0]
+        assert summary in row and f'aria-label="Upload WAV for {username}"' in row
+        if user_id != 3:
+            for action in ("listen", "replace", "delete"):
+                assert f'data-action="{action}"' in row
 
     response = client.get(user_url)
     assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
-    assert f'href="{page_url}?user_id=1#jingle-editor"' in response.text
-    assert 'aria-current="true">Manage</a>' in response.text
-    assert 'data-user-id="2" data-upload-limit="10000000"' in response.text
-    assert "Uncompressed PCM WAV up to 15 seconds" in response.text
-    assert "Jingles for bob" in response.text
+    assert 'data-user-id="1" data-username="alice"' in response.text
+    assert 'data-user-id="2" data-username="bob" id="jingle-editor"' in response.text
     assert client.get(f"{page_url}?user_id=999").status_code == 404
-    assert client.get(old_url, follow_redirects=False).headers["location"] == user_url
+    assert client.get(old_url, follow_redirects=False).headers["location"] == (
+        f"{user_url}#jingle-editor"
+    )
 
     monkeypatch.setattr(settings, "ADMIN_PASSWORD", "")
     assert f'href="{page_url}"' not in client.get("/").text

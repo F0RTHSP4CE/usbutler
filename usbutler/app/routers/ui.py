@@ -129,8 +129,7 @@ def jingles_page(request: Request, s: ServicesDepUI, user_id: int | None = None)
             "Set ADMIN_PASSWORD to manage jingles",
         )
     users = sorted(s.users.get_all(limit=None), key=lambda user: user.username.casefold())
-    user = next((user for user in users if user.id == user_id), None)
-    if user_id is not None and user is None:
+    if user_id is not None and all(user.id != user_id for user in users):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
     return templates.TemplateResponse(
         request,
@@ -138,7 +137,8 @@ def jingles_page(request: Request, s: ServicesDepUI, user_id: int | None = None)
         {
             "auth_enabled": True,
             "users": users,
-            "user": user,
+            "clips_by_user": JingleService(s.db).list_clips_by_user(),
+            "focused_user_id": user_id,
             "max_upload_bytes": MAX_UPLOAD_BYTES,
             "max_jingle_seconds": MAX_JINGLE_SECONDS,
             "max_fade_seconds": MAX_FADE_SECONDS,
@@ -150,7 +150,7 @@ def jingles_page(request: Request, s: ServicesDepUI, user_id: int | None = None)
 @router.get("/users/{user_id}/jingles", include_in_schema=False)
 def user_jingles_page(request: Request, user_id: int, _auth: UiSessionAuth):
     return RedirectResponse(
-        f"{request.url_for('jingles_page').path}?user_id={user_id}",
+        f"{request.url_for('jingles_page').path}?user_id={user_id}#jingle-editor",
         headers={"Cache-Control": "no-store"},
     )
 

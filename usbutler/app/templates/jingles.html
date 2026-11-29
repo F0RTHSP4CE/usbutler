@@ -1,210 +1,90 @@
 {% extends "base.html" %}
-{% block title %}Jingles{% if user %} for {{ user.username }}{% endif %} - USButler{% endblock %}
+{% block title %}Jingles - USButler{% endblock %}
+
+{% block head %}
+<style>
+    #jingle-users-table th[scope="row"] {
+        background: inherit;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+
+    #jingle-users-table tbody > tr > * { vertical-align: top; }
+
+    .jingle-clips {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: grid;
+        gap: 0.45rem;
+    }
+
+    .jingle-actions {
+        display: inline-flex;
+        flex-wrap: wrap;
+        gap: 0.25rem;
+    }
+
+    .jingle-message { margin: 0.45rem 0 0; }
+    .jingle-message:empty { margin: 0; }
+    #jingle-audio { max-width: 100%; margin-top: 0.45rem; }
+</style>
+{% endblock %}
+
+{% macro clip_item(clip=none, username='') %}
+<li data-slot="{{ clip.slot if clip else '' }}">
+    <span data-clip-summary>{% if clip %}Jingle {{ clip.slot }} · {{ '%.2f'|format(clip.duration_seconds) }} s{% endif %}</span>
+    <span data-clip-actions class="jingle-actions" role="group"
+          {% if clip %}aria-label="Jingle {{ clip.slot }} for {{ username }}"{% endif %}>
+        <button type="button" data-action="listen">Listen</button>
+        <button type="button" data-action="replace">Replace</button>
+        <button type="button" data-action="delete">Delete</button>
+    </span>
+</li>
+{% endmacro %}
 
 {% block content %}
 <main>
-<h2 id="jingle-users">Jingles</h2>
-{% if users %}
-<table id="jingle-users-table" aria-labelledby="jingle-users">
-    <thead>
-        <tr><th scope="col">User</th><th scope="col">Actions</th></tr>
-    </thead>
-    <tbody>
-        {% for candidate in users %}
-        <tr>
-            <td class="wrap" style="overflow-wrap: anywhere">{{ candidate.username }}</td>
-            <td>
-                <a href="{{ url_for('jingles_page').path }}?user_id={{ candidate.id }}#jingle-editor"
-                   aria-label="Manage jingles for {{ candidate.username }}"
-                   {% if user and candidate.id == user.id %}aria-current="true"{% endif %}>Manage</a>
-            </td>
-        </tr>
-        {% endfor %}
-    </tbody>
-</table>
-{% else %}
-<p>No users yet.</p>
-{% endif %}
-{% if user %}
-<h3 id="jingle-editor" tabindex="-1">Jingles for {{ user.username }}</h3>
-<p><a href="#jingle-users">Back to user table</a></p>
-<form id="jingle-form" data-user-id="{{ user.id }}" data-upload-limit="{{ max_upload_bytes }}">
-    <fieldset id="jingle-controls" disabled style="border: 0; margin: 0; padding: 0">
-        <section class="section">
-            <p id="jingle-empty" hidden>No jingles uploaded.</p>
-            <table id="jingle-table" hidden>
-                <thead><tr><th scope="col">Jingle</th><th scope="col">Duration</th><th scope="col">Actions</th></tr></thead>
-                <tbody id="jingle-list"></tbody>
-            </table>
-            <div id="jingle-preview" class="form-row" hidden>
-                <p id="jingle-preview-title"></p>
-                <audio id="jingle-audio" controls aria-labelledby="jingle-preview-title"
-                       style="max-width: 100%"></audio>
-            </div>
-            <p id="jingle-status" role="status"></p>
-            <p id="jingle-error" role="alert" hidden></p>
-        </section>
-        <section class="section">
-            <h4>Upload WAV</h4>
-            <div class="form-row">
-                <label for="jingle-file">Audio file</label>
-                <input id="jingle-file" type="file" required aria-describedby="jingle-upload-help"
-                       accept=".wav,audio/wav,audio/x-wav">
-                <p id="jingle-upload-help">Uncompressed PCM WAV up to {{ max_jingle_seconds }} seconds and
-                    {{ max_upload_bytes // 1000000 }} MB. Clips fade out over their last {{ max_fade_seconds }} seconds or less.</p>
-            </div>
-            <div class="form-row">
-                <label for="jingle-slot">Save as</label>
-                <select id="jingle-slot"></select>
-            </div>
-            <p id="jingle-overwrite" hidden>All three slots are full. Adding a jingle replaces the oldest one.</p>
-            <button id="jingle-submit" type="submit">Upload jingle</button>
-        </section>
-    </fieldset>
-</form>
-{% endif %}
+    <h2 id="jingle-users">Jingles</h2>
+    {% if users %}
+    <p id="jingle-upload-help">Uncompressed PCM WAV up to {{ max_jingle_seconds }} seconds and
+        {{ max_upload_bytes // 1000000 }} MB. Clips fade out over their last {{ max_fade_seconds }} seconds or less.</p>
+    <table id="jingle-users-table" aria-labelledby="jingle-users" data-upload-limit="{{ max_upload_bytes }}">
+        <thead>
+            <tr><th scope="col">User</th><th scope="col">Jingles</th><th scope="col">Upload</th></tr>
+        </thead>
+        <tbody>
+            {% for user in users %}
+            {% set clips = clips_by_user.get(user.id, []) %}
+            <tr data-user-id="{{ user.id }}" data-username="{{ user.username }}"{% if user.id == focused_user_id %} id="jingle-editor" tabindex="-1"{% endif %}>
+                <th scope="row">{{ user.username }}</th>
+                <td class="wrap" data-jingles>
+                    <span data-empty {% if clips %}hidden{% endif %}>No jingles uploaded.</span>
+                    <ul class="jingle-clips" data-clip-list>
+                        {% for clip in clips %}{{ clip_item(clip, user.username) }}{% endfor %}
+                    </ul>
+                </td>
+                <td class="wrap">
+                    <button type="button" data-action="upload" aria-label="Upload WAV for {{ user.username }}"
+                            aria-describedby="jingle-upload-help">Upload WAV</button>
+                    <input type="file" hidden accept=".wav,audio/wav,audio/x-wav">
+                    <p class="jingle-message" data-overwrite {% if clips|length < 3 %}hidden{% endif %}>
+                        Uploading replaces the oldest jingle.</p>
+                    <p class="jingle-message" data-status role="status"></p>
+                    <p class="jingle-message" data-error role="alert" hidden></p>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    <template id="jingle-clip-template">{{ clip_item() }}</template>
+    <audio id="jingle-audio" controls hidden></audio>
+    {% else %}
+    <p>No users yet.</p>
+    {% endif %}
 </main>
 {% endblock %}
 
 {% block scripts %}
-{% if user %}
-<script>
-    const jingleForm = document.getElementById('jingle-form');
-    const jingleEndpoint = `/users/${jingleForm.dataset.userId}/jingles`;
-    const uploadLimit = Number(jingleForm.dataset.uploadLimit);
-    const controls = document.getElementById('jingle-controls');
-    const clipList = document.getElementById('jingle-list');
-    const fileInput = document.getElementById('jingle-file');
-    const slotSelect = document.getElementById('jingle-slot');
-    const jingleStatus = document.getElementById('jingle-status');
-    const jingleError = document.getElementById('jingle-error');
-    const preview = document.getElementById('jingle-preview');
-    const audio = document.getElementById('jingle-audio');
-    let clips = [];
-    let previewUrl = null;
-
-    function showJingleError(message) {
-        jingleError.textContent = message;
-        jingleError.hidden = !message;
-    }
-
-    async function runJingleAction(pending, action) {
-        controls.disabled = true;
-        jingleStatus.textContent = pending;
-        showJingleError('');
-        try {
-            jingleStatus.textContent = await action();
-        } catch (err) {
-            jingleStatus.textContent = '';
-            showJingleError(err.message);
-        } finally {
-            controls.disabled = false;
-        }
-    }
-
-    function clearPreview() {
-        if (!previewUrl) return;
-        audio.pause();
-        audio.removeAttribute('src');
-        audio.load();
-        preview.hidden = true;
-        URL.revokeObjectURL(previewUrl);
-        previewUrl = null;
-    }
-
-    function updateUploadAction() {
-        const slot = slotSelect.value;
-        document.getElementById('jingle-submit').textContent = slot ? 'Replace jingle' : 'Upload jingle';
-        document.getElementById('jingle-overwrite').hidden = Boolean(slot) || clips.length < 3;
-    }
-
-    function clipButton(label, accessibleLabel, action) {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.textContent = label;
-        button.setAttribute('aria-label', accessibleLabel);
-        button.addEventListener('click', action);
-        return button;
-    }
-
-    function renderJingles() {
-        clipList.replaceChildren();
-        slotSelect.replaceChildren(new Option('Add a new jingle', ''));
-        for (const { slot, duration_seconds: duration } of clips.sort((left, right) => left.slot - right.slot)) {
-            const row = clipList.insertRow();
-            row.insertCell().textContent = `Jingle ${slot}`;
-            row.insertCell().textContent = `${Number(duration.toFixed(2))} s`;
-            row.insertCell().append(
-                clipButton('Listen', `Listen to jingle ${slot}`, () => listenToJingle(slot)), ' ',
-                clipButton('Delete', `Delete jingle ${slot}`, () => deleteJingle(slot)),
-            );
-            slotSelect.add(new Option(`Replace jingle ${slot}`, slot));
-        }
-        document.getElementById('jingle-table').hidden = clips.length === 0;
-        document.getElementById('jingle-empty').hidden = clips.length !== 0;
-        updateUploadAction();
-    }
-
-    function listenToJingle(slot) {
-        return runJingleAction('Loading preview…', async () => {
-            const response = await apiRequest('GET', `${jingleEndpoint}/${slot}`);
-            const clip = await response.blob();
-            clearPreview();
-            previewUrl = URL.createObjectURL(clip);
-            document.getElementById('jingle-preview-title').textContent = `Jingle ${slot} preview`;
-            preview.hidden = false;
-            audio.src = previewUrl;
-            try {
-                await audio.play();
-            } catch (err) {
-                if (err.name === 'NotAllowedError') return 'Press play to listen to the preview.';
-                throw err;
-            }
-            return '';
-        });
-    }
-
-    function deleteJingle(slot) {
-        if (!confirm(`Delete jingle ${slot}?`)) return;
-        return runJingleAction('Deleting jingle…', async () => {
-            await api('DELETE', `${jingleEndpoint}/${slot}`);
-            clearPreview();
-            clips = clips.filter(clip => clip.slot !== slot);
-            renderJingles();
-            return `Jingle ${slot} deleted.`;
-        });
-    }
-
-    jingleForm.addEventListener('submit', event => {
-        event.preventDefault();
-        const file = fileInput.files[0];
-        if (!file) return;
-        if (file.size > uploadLimit) {
-            jingleStatus.textContent = '';
-            showJingleError(`Choose an audio file up to ${uploadLimit / 1000000} MB.`);
-            return;
-        }
-        const slot = slotSelect.value;
-        const endpoint = slot ? `${jingleEndpoint}/${slot}` : jingleEndpoint;
-        runJingleAction('Uploading jingle…', async () => {
-            const response = await apiRequest(slot ? 'PUT' : 'POST', endpoint, { body: file });
-            const clip = await response.json();
-            clearPreview();
-            fileInput.value = '';
-            clips = clips.filter(existing => existing.slot !== clip.slot);
-            clips.push(clip);
-            renderJingles();
-            return `Jingle ${clip.slot} ${slot ? 'replaced' : 'uploaded'}.`;
-        });
-    });
-
-    slotSelect.addEventListener('change', updateUploadAction);
-    window.addEventListener('pagehide', clearPreview);
-    runJingleAction('Loading jingles…', async () => {
-        clips = await api('GET', jingleEndpoint);
-        renderJingles();
-        return '';
-    });
-</script>
-{% endif %}
+{% if users %}<script>{% include "jingles.js" %}</script>{% endif %}
 {% endblock %}

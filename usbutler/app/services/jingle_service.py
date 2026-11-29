@@ -29,6 +29,12 @@ class JingleService:
             )
         )
 
+    def list_clips_by_user(self) -> dict[int, list[Jingle]]:
+        clips_by_user: dict[int, list[Jingle]] = {}
+        for clip in self.db.scalars(select(Jingle).order_by(Jingle.user_id, Jingle.slot)):
+            clips_by_user.setdefault(clip.user_id, []).append(clip)
+        return clips_by_user
+
     def get(self, user_id: int, slot: int) -> Jingle | None:
         return self.db.get(Jingle, (user_id, slot))
 
